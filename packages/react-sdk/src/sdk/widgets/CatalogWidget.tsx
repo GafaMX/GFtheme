@@ -6,6 +6,7 @@ import {
   parseMembershipEnrollment,
   readMembershipEnrollmentFromOptions,
 } from "../cart/membershipEnrollment";
+import { resolveSdkLocale } from "../locale";
 import { WidgetShell } from "./WidgetShell";
 
 export type CatalogKind = "packages" | "memberships" | "services" | "staff";
@@ -14,6 +15,7 @@ export type CatalogWidgetProps = {
   client?: GafaClient;
   type?: CatalogKind;
   title?: string;
+  locale?: string;
   filterByName?: string | null;
   filterByBrand?: string | null;
   /** Compra suelta: el host abre el checkout con este item preseleccionado. */
@@ -30,13 +32,15 @@ export function CatalogWidget({
   client,
   type = "packages",
   title,
+  locale: localeProp,
   filterByName,
   filterByBrand,
   onBuy,
   legacyMembershipEnrollment,
 }: CatalogWidgetProps) {
+  const locale = resolveSdkLocale(localeProp);
   const { data, isLoading, isError } = useQuery({
-    queryKey: ["catalog", type, filterByName, filterByBrand, legacyMembershipEnrollment],
+    queryKey: ["catalog", type, filterByName, filterByBrand, legacyMembershipEnrollment, locale],
     queryFn: async () => {
       if (!client) {
         return demoItems(type);
@@ -58,7 +62,7 @@ export function CatalogWidget({
               brandName: brand.name,
               brandSlug: brand.slug,
               priceLabel:
-                amount != null ? formatMoney(amount, money?.prefix ?? "$", "") : item.priceLabel,
+                amount != null ? formatMoney(amount, money?.prefix ?? "", "", money?.code, locale) : item.priceLabel,
             };
           });
         }),

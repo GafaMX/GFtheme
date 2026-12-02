@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { createGafaSdk, type GafaSdk } from "./runtime";
 import { clearStoredToken, writeStoredToken } from "./client/tokenStorage";
 
@@ -78,14 +78,43 @@ describe("openReservation", () => {
     expect(overlayText()).not.toContain("Ubicación");
   });
 
-  it("sin sesion pide login antes del detalle, igual que el calendario", async () => {
-    boot().openReservation({ meetingId: 1 });
+  it("muestra la disponibilidad antes del login y reanuda la misma clase al entrar", async () => {
+    const { createMockGafaClient } = await import("./client/gafaClient");
+    const mock = createMockGafaClient();
+    const getReservationContext = vi.fn(mock.getReservationContext!);
+    const createReservation = vi.fn(mock.createReservation!);
+    sdk = createGafaSdk(CONFIG, { client: { ...mock, getReservationContext, createReservation } });
+    sdk.openReservation({ meetingId: 1 });
 
-    await waitFor(() => {
-      expect(overlayText()).toContain("Inicia sesión para reservar");
-      expect(overlayText()).toContain("Functional Training");
-      expect(document.querySelector(".gafa-reservation-auth-meta")).toBeTruthy();
+    const details = await screen.findByRole("dialog", { name: "Training" });
+    expect(within(details).getByText("Disponibilidad")).toBeTruthy();
+    expect(within(details).getByText("Quedan 8")).toBeTruthy();
+    expect(within(details).queryByLabelText("Contraseña")).toBeNull();
+    expect(getReservationContext).not.toHaveBeenCalled();
+
+    fireEvent.click(within(details).getByRole("button", { name: "Continuar reserva" }));
+    const login = await screen.findByRole("dialog", { name: "Inicia sesión para reservar" });
+    expect(within(login).getByText("Functional Training")).toBeTruthy();
+    expect(getReservationContext).not.toHaveBeenCalled();
+    fireEvent.change(within(login).getByLabelText("Email"), { target: { value: "demo@example.test" } });
+    fireEvent.change(within(login).getByLabelText("Contraseña"), { target: { value: "ejemplo" } });
+    fireEvent.click(within(login).getByRole("button", { name: "Entrar" }));
+
+    const resumed = await screen.findByRole("dialog", { name: "Training" });
+    expect(await within(resumed).findByRole("option", { name: "Lugar 1" })).toBeTruthy();
+    expect(getReservationContext).toHaveBeenCalledWith(expect.objectContaining({ meetingId: 1 }));
+    expect(createReservation).not.toHaveBeenCalled();
+  });
+
+  it("una clase llena sin lista de espera muestra el cupo y no solicita login", async () => {
+    boot().openReservation({
+      meetingId: 42,
+      meeting: { id: 42, name: "Ride", startsAt: "2026-12-02T18:00:00Z", available: 0, capacity: 40, waitlistAvailable: false },
     });
+
+    const details = await screen.findByRole("dialog", { name: "Ride" });
+    expect(within(details).getByText("Llena")).toBeTruthy();
+    expect(within(details).getByRole<HTMLButtonElement>("button", { name: "Clase llena" }).disabled).toBe(true);
   });
 
   it("el fancy de login sale en document.body y pinta el logo del estudio", async () => {
@@ -94,6 +123,7 @@ describe("openReservation", () => {
     document.body.appendChild(trap);
 
     boot().openReservation({ meetingId: 1 });
+    fireEvent.click(await screen.findByRole("button", { name: "Continuar reserva" }));
 
     await waitFor(() => {
       const overlay = document.querySelector(".gafa-reservation-overlay");

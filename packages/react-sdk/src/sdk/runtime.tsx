@@ -369,6 +369,7 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
           crossSell={props.crossSell ?? config.crossSell}
           {...props}
           language={props.language ?? config.language}
+          locale={props.locale ?? props.language ?? config.locale}
           showWeekMeetingNotes={
             props.showWeekMeetingNotes ??
             resolveShowWeekMeetingNotes({
@@ -394,6 +395,7 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
         <CatalogWidget
           client={client}
           {...props}
+          locale={props.locale ?? config.locale}
           legacyMembershipEnrollment={props.legacyMembershipEnrollment ?? config.legacyMembershipEnrollment}
         />,
       );
@@ -560,6 +562,7 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
           crossSell={props.crossSell ?? config.crossSell}
           membershipEnrollment={props.membershipEnrollment ?? config.membershipEnrollment}
           language={props.language ?? config.language}
+          locale={props.locale ?? props.language ?? config.locale}
           mockPay={props.mockPay ?? config.mockPay}
         />,
       );
@@ -608,6 +611,7 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
           captcha={captcha}
           {...props}
           language={props.language ?? config.language}
+          locale={props.locale ?? props.language ?? config.locale}
           crossSell={props.crossSell ?? config.crossSell}
           onClose={close}
         />,

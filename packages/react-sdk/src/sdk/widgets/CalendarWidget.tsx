@@ -11,8 +11,10 @@ import type { CaptchaProvider } from "../captcha/CaptchaProvider";
 import { RemoteImage, useRemoteImageEnabled } from "../images/ImagesProvider";
 import { readStoredToken, subscribeToAuthChanges } from "../client/tokenStorage";
 import { reservationShowsSeatMapLayout } from "../client/seatMapHint";
-import { fullClassAction, getAvailabilityText, isSoldOut, offersWaitlist, showsWaitlistPill } from "../client/meetingAvailability";
+import { fullClassAction, isSoldOut, meetingCapacity, showsWaitlistPill } from "../client/meetingAvailability";
 import { staffLabel } from "../client/staffLabel";
+import { resolveSdkLocale } from "../locale";
+import { availabilityLabel, calendarCopy, formatCalendarDay } from "./calendarCopy";
 import {
   buildInvitedData,
   formatSeatLabels,
@@ -100,6 +102,7 @@ import { FilterMultiSelect } from "./FilterMultiSelect";
 export type CalendarWidgetProps = {
   client?: GafaClient;
   language?: string;
+  locale?: string;
   /** Necesario solo para permitir registro dentro del flujo de reserva. */
   captcha?: CaptchaProvider;
   limit?: number;
@@ -147,6 +150,7 @@ const cancelReservationsKey = ["calendar", "cancel-reservations"] as const;
 
 const BookedMeetingActions = createContext<{
   lang: SdkLang;
+  locale: string;
   busy: boolean;
   onCancel(meeting: BookedMeeting, spots: BookedSpot[]): void;
   onManage(meeting: BookedMeeting): void;
@@ -164,6 +168,7 @@ type CalendarFiltersState = {
 export function CalendarWidget({
   client,
   language,
+  locale: localeProp,
   captcha,
   filters: filtersProp = {},
   limit,
@@ -186,6 +191,7 @@ export function CalendarWidget({
   };
   const queryClient = useQueryClient();
   const lang = parseSdkLang(language);
+  const locale = resolveSdkLocale(localeProp ?? language, lang);
   const copy = bookedCopy[lang];
   const serviceQuery = readCalendarServiceQueryFromWindow();
   const serviceFallbackId = serviceQuery.serviceId ?? filters.serviceId;
@@ -213,7 +219,9 @@ export function CalendarWidget({
   } | null>(null);
   const [cancelFeedback, setCancelFeedback] = useState<(CancellationFeedback & { meetingId: number }) | null>(null);
   const dateButtonRef = useRef<HTMLButtonElement>(null);
-  const [view, setView] = useState<CalendarView>(initialView);
+  const [view, setView] = useState<CalendarView>(() =>
+    allowViewChange && typeof window !== "undefined" && window.innerWidth < 600 ? "day" : initialView,
+  );
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>("all");
   const [anchorIso, setAnchorIso] = useState(() => toIsoDate(new Date()));
 
@@ -741,7 +749,7 @@ export function CalendarWidget({
   const hasError =
     brandsQuery.isError || locationsQuery.isError || bookableLocationsQuery.isError || meetingsQuery.isError;
 
-  /** Clic en una clase: el flujo completo (login, detalle y compra) vive en `ReservationFlow`. */
+  /** Clic en una clase: el flujo completo (detalle, login y compra) vive en `ReservationFlow`. */
   function openMeeting(meeting: Meeting) {
     setSelectedMeeting(meeting);
   }
@@ -1003,6 +1011,7 @@ export function CalendarWidget({
         dateButtonRef={dateButtonRef}
         anchor={anchor}
         range={range}
+        locale={locale}
         view={view}
         viewToggle={viewToggle}
         bookableDays={bookableDays}
@@ -1064,7 +1073,7 @@ export function CalendarWidget({
       <CancellationStatus feedback={sheetFeedback ? undefined : cancelFeedback ?? undefined} />
 
       <BookedMeetingActions.Provider
-        value={{ lang, busy: cancellationBusy, onCancel: startCancellation, onManage: openBookedSpots }}
+        value={{ lang, locale, busy: cancellationBusy, onCancel: startCancellation, onManage: openBookedSpots }}
       >
         {isLoading || (visibleMeetings.length === 0 && isUpdating) ? (
           <CalendarSkeleton view={view} />
@@ -1098,6 +1107,7 @@ export function CalendarWidget({
           client={client}
           captcha={captcha}
           language={language}
+          locale={locale}
           meeting={selectedMeeting}
           brandSlug={getMeetingBrandSlug(selectedMeeting, activeBrand)}
           locationSlug={getMeetingLocationSlug(selectedMeeting, activeLocation)}
@@ -1110,7 +1120,7 @@ export function CalendarWidget({
         <BookedSpotsSheet
           lang={lang}
           title={manageMeeting.service?.name ?? manageMeeting.serviceName ?? manageMeeting.name}
-          meta={formatBookedMeetingMeta(manageMeeting, lang)}
+          meta={formatBookedMeetingMeta(manageMeeting, locale)}
           spots={managedSpots}
           busy={cancelMutation.isPending}
           confirming={Boolean(pendingCancel)}
@@ -1150,6 +1160,7 @@ function CalendarToolbar({
   dateButtonRef,
   anchor,
   range,
+  locale,
   view,
   viewToggle,
   bookableDays,
@@ -1167,6 +1178,7 @@ function CalendarToolbar({
   dateButtonRef: Ref<HTMLButtonElement>;
   anchor: Date;
   range: DateRange;
+  locale: string;
   view: CalendarView;
   viewToggle: React.ReactNode;
   bookableDays: Set<string>;
@@ -1196,8 +1208,8 @@ function CalendarToolbar({
   // Corto a proposito: en movil "Martes, 11 de agosto" se comia toda una fila.
   const label =
     view === "day"
-      ? new Intl.DateTimeFormat("es-MX", { weekday: "short", day: "numeric", month: "short" }).format(anchor)
-      : formatRangeLabel(range);
+      ? formatCalendarDay(anchor, locale)
+      : formatRangeLabel(range, locale);
 
   // El estado "seleccionado" de Hoy solo aplica en vista dia: en semana el
   // boton es solo un atajo para volver, no un estado.
@@ -1264,6 +1276,7 @@ function CalendarToolbar({
           {pickerOpen ? (
             <DatePickerPopover
               anchor={anchor}
+              locale={locale}
               bookableDays={bookableDays}
               minIso={minIso}
               maxIso={maxIso}
@@ -1287,12 +1300,14 @@ function CalendarToolbar({
  */
 function DatePickerPopover({
   anchor,
+  locale,
   bookableDays,
   minIso,
   maxIso,
   onPick,
 }: {
   anchor: Date;
+  locale: string;
   bookableDays: Set<string>;
   minIso: string;
   maxIso: string;
@@ -1301,6 +1316,7 @@ function DatePickerPopover({
   return (
     <div className="gafa-datepicker" role="dialog" aria-label="Elegir fecha">
       <MonthCalendar
+        locale={locale}
         selectedIso={toIsoDate(anchor)}
         minIso={minIso}
         maxIso={maxIso}
@@ -1354,7 +1370,7 @@ function DayColumn({
   loading?: boolean;
   showWeekMeetingNotes?: boolean;
 }) {
-  const weekday = new Intl.DateTimeFormat("es-MX", { weekday: compact ? "short" : "long" }).format(date);
+  const locale = useContext(BookedMeetingActions)?.locale ?? "es";
 
   // Igual que en la vista de dia: lo reservable ARRIBA y lo finalizado al
   // fondo, para ver la primera clase disponible sin scrollear entre lo que
@@ -1372,7 +1388,7 @@ function DayColumn({
     >
       {compact ? (
         <header className="gafa-day-column__header">
-          <span className="gafa-day-column__weekday">{weekday}</span>
+          <span className="gafa-day-column__weekday">{new Intl.DateTimeFormat(locale, { weekday: "short" }).format(date)}</span>
           <span className="gafa-day-column__number">{date.getDate()}</span>
         </header>
       ) : null}
@@ -1486,6 +1502,8 @@ function MeetingCard({
   showWeekMeetingNotes?: boolean;
 }) {
   const booked = useContext(BookedMeetingActions);
+  const lang = booked?.lang ?? "es";
+  const locale = booked?.locale ?? lang;
   const soldOut = isSoldOut(meeting);
   const waitlist = showsWaitlistPill(meeting);
   const duration = getDurationMinutes(meeting);
@@ -1517,8 +1535,7 @@ function MeetingCard({
           aria-hidden="true"
         />
         <span className="gafa-meeting-card__top">
-          <span className="gafa-meeting-time">{formatTime(getMeetingStart(meeting), meeting.timezone)}</span>
-          {showInfoTip && notes ? <MeetingExtraHint text={notes} /> : null}
+          <span className="gafa-meeting-time">{formatTime(getMeetingStart(meeting), locale, meeting.timezone)}</span>
           {duration && !compact ? <span className="gafa-meeting-duration">{duration} min</span> : null}
         </span>
 
@@ -1539,7 +1556,7 @@ function MeetingCard({
         {passed ? (
           <span className="gafa-availability-pill gafa-availability-pill--passed">Finalizada</span>
         ) : showBookedFooter ? null : (
-          <AvailabilityPill meeting={meeting} compact={compact} />
+          <AvailabilityPill meeting={meeting} lang={lang} locale={locale} />
         )}
     </>
   );
@@ -1555,22 +1572,36 @@ function MeetingCard({
     "data-compact": compact ? "true" : undefined,
     "data-has-photo": showsPhoto ? "true" : undefined,
     "data-week-notes": inlineWeekNotes && notes ? "inline" : undefined,
+    "data-has-info": showInfoTip ? "true" : undefined,
   };
 
-  if (showBookedFooter && booked) {
+  if (showBookedFooter || showInfoTip) {
     return (
-      <article {...attrs} data-booked="true">
-        <button className="gafa-meeting-card__open" type="button" onClick={() => onSelect(meeting)}>
+      <article {...attrs} data-booked={showBookedFooter ? "true" : undefined}>
+        <button className="gafa-meeting-card__open" type="button" disabled={passed} onClick={() => onSelect(meeting)}>
           {body}
         </button>
-        <BookedMeetingFooter
-          spots={spots}
-          lang={booked.lang}
-          compact={compact}
-          busy={booked.busy}
-          onCancel={(next) => booked.onCancel(meeting, next)}
-          onManage={() => booked.onManage(meeting)}
-        />
+        {showInfoTip ? (
+          <button
+            className="gafa-meeting-extra"
+            type="button"
+            aria-label={calendarCopy[lang].info}
+            onClick={() => onSelect(meeting)}
+          >
+            <span className="gafa-meeting-extra__mark" aria-hidden="true">i</span>
+            <span className="gafa-meeting-extra__tip" aria-hidden="true">{notes}</span>
+          </button>
+        ) : null}
+        {showBookedFooter && booked ? (
+          <BookedMeetingFooter
+            spots={spots}
+            lang={booked.lang}
+            compact={compact}
+            busy={booked.busy}
+            onCancel={(next) => booked.onCancel(meeting, next)}
+            onManage={() => booked.onManage(meeting)}
+          />
+        ) : null}
       </article>
     );
   }
@@ -1579,20 +1610,6 @@ function MeetingCard({
     <button {...attrs} type="button" disabled={passed} onClick={() => onSelect(meeting)}>
       {body}
     </button>
-  );
-}
-
-function MeetingExtraHint({ text }: { text: string }) {
-  return (
-    <span className="gafa-meeting-extra">
-      <span className="gafa-sr-only">{text}</span>
-      <span className="gafa-meeting-extra__mark" aria-hidden="true">
-        i
-      </span>
-      <span className="gafa-meeting-extra__tip" aria-hidden="true">
-        {text}
-      </span>
-    </span>
   );
 }
 
@@ -1877,11 +1894,11 @@ function LocationIcon() {
   );
 }
 
-function formatRangeLabel(range: DateRange): string {
+function formatRangeLabel(range: DateRange, locale: string): string {
   const from = parseIsoDate(range.from);
   const to = parseIsoDate(range.to);
   const sameMonth = from.getMonth() === to.getMonth();
-  const monthShort = new Intl.DateTimeFormat("es-MX", { month: "short" });
+  const monthShort = new Intl.DateTimeFormat(locale, { month: "short" });
 
   if (sameMonth) {
     return `${from.getDate()}–${to.getDate()} ${monthShort.format(from)}`;
@@ -1901,6 +1918,7 @@ export type ReservationFlowProps = {
   client?: GafaClient;
   captcha?: CaptchaProvider;
   language?: string;
+  locale?: string;
   meeting: Meeting;
   brandSlug?: string;
   locationSlug?: string;
@@ -1914,8 +1932,8 @@ export type ReservationFlowProps = {
 };
 
 /**
- * Reserva de UNA clase de principio a fin: login si hace falta, detalle con
- * mapa y creditos, y checkout cuando no hay con que pagarla. Lo usan tanto el
+ * Reserva de UNA clase: detalle público, login al continuar, mapa y créditos,
+ * y checkout cuando no hay con qué pagarla. Lo usan tanto el
  * calendario (clic en una clase) como `GafaThemeSDK.openReservation()` desde
  * el JS del sitio, para que las dos entradas se comporten igual.
  */
@@ -1923,6 +1941,7 @@ export function ReservationFlow({
   client,
   captcha,
   language,
+  locale: localeProp,
   meeting,
   brandSlug,
   locationSlug,
@@ -1932,6 +1951,8 @@ export function ReservationFlow({
   onPurchased,
   crossSell,
 }: ReservationFlowProps) {
+  const lang = parseSdkLang(language);
+  const locale = resolveSdkLocale(localeProp ?? language, lang);
   const queryClient = useQueryClient();
 
   // El token se lee DIRECTO de localStorage (sincrono): justo despues de
@@ -1959,9 +1980,7 @@ export function ReservationFlow({
     hasToken && (Boolean(sessionQuery.data) || sessionQuery.isLoading || sessionQuery.isFetching);
 
   // Sin cliente (demo) no hay login ni checkout: solo el detalle.
-  const [step, setStep] = useState<"auth" | "detail" | "checkout">(() =>
-    client && !readStoredToken() ? "auth" : "detail",
-  );
+  const [step, setStep] = useState<"auth" | "detail" | "checkout">("detail");
   // El preview se desmonta al pasar a pagar: si no levantamos los lugares acá,
   // `/reservate` nace sin `map_objectsSelected` y la reserva sale en la lista
   // sin posición (el mapa no la ve → se sobrevende el mismo lugar).
@@ -1980,7 +1999,8 @@ export function ReservationFlow({
         client={client}
         captcha={captcha}
         meeting={meeting}
-        brandSlug={brandSlug ?? ""}
+        locale={locale}
+        brandSlug={meeting.location?.brand?.slug ?? meeting.brandSlug ?? brandSlug ?? ""}
         onClose={onClose}
         onAuthenticated={() => {
           queryClient.invalidateQueries({ queryKey: ["calendar", "session"] });
@@ -1997,6 +2017,7 @@ export function ReservationFlow({
         client={client}
         captcha={captcha}
         language={language}
+        locale={locale}
         brandSlug={brandSlug}
         locationSlug={locationSlug}
         locationName={locationName ?? meeting.location?.name}
@@ -2022,7 +2043,8 @@ export function ReservationFlow({
     <ReservationPreviewModal
       client={client}
       meeting={meeting}
-      lang={parseSdkLang(language)}
+      lang={lang}
+      locale={locale}
       isSignedIn={isSignedIn}
       brandSlug={brandSlug}
       locationSlug={locationSlug}
@@ -2049,7 +2071,8 @@ export function ReservationFlow({
 function ReservationPreviewModal({
   client,
   meeting,
-  lang = "es",
+  lang,
+  locale,
   isSignedIn,
   brandSlug: brandSlugProp,
   locationSlug: locationSlugProp,
@@ -2059,7 +2082,8 @@ function ReservationPreviewModal({
 }: {
   client?: GafaClient;
   meeting: Meeting;
-  lang?: SdkLang;
+  lang: SdkLang;
+  locale: string;
   isSignedIn: boolean;
   /** Se pasan cuando el meeting no los trae (reserva abierta por id). */
   brandSlug?: string;
@@ -2088,7 +2112,7 @@ function ReservationPreviewModal({
         brandSlug: brandSlug!,
         locationSlug: locationSlug!,
       }),
-    enabled: Boolean(client?.getReservationContext && brandSlug && locationSlug && isSignedIn),
+    enabled: Boolean(client?.getReservationContext && brandSlug && locationSlug && isSignedIn && !meeting.passed),
     staleTime: 30_000,
     retry: (count, error) => {
       if (error instanceof Error && error.name === "ReservationFormUnavailableError") return false;
@@ -2098,7 +2122,7 @@ function ReservationPreviewModal({
     retryDelay: (attempt) => Math.min(800 * 2 ** attempt, 2500),
   });
 
-  const context = contextQuery.data;
+  const context = isSignedIn && !meeting.passed ? contextQuery.data : undefined;
   const seatMap = context?.seatMap ?? null;
   const seatLimit = context?.simultaneousReservations ?? 1;
   const allowGuests = Boolean(seatMap) && seatLimit > 1;
@@ -2140,13 +2164,13 @@ function ReservationPreviewModal({
   });
   const joinWaitlistNow = classAction === "join-waitlist";
   const buyToWaitlist = classAction === "buy-to-waitlist";
-  const classFullNoWaitlist = classAction === "full";
+  const classFullNoWaitlist = classAction === "full" || (!isSignedIn && soldOut && !waitlistCard);
   // El mapa se muestra SIEMPRE que exista, tengas o no creditos aplicables:
   // antes, sin creditos, ni siquiera se pintaba y se saltaba directo a "debes
   // comprar" sin dejar ver el salon ni elegir lugar. En clase llena / waitlist
   // no hay lugar que elegir: el modal nace compacto, aunque el salón tenga mapa.
   const needsSeat = Boolean(context && seatMap && !soldOut && !waitlistCard);
-  const contextLoading = isSignedIn && (contextQuery.isPending || contextQuery.isFetching) && !context;
+  const contextLoading = isSignedIn && !meeting.passed && (contextQuery.isPending || contextQuery.isFetching) && !context;
   const wideLayout = reservationShowsSeatMapLayout({
     hasSeatMap: meeting.hasSeatMap,
     hasLoadedSeatMap: needsSeat,
@@ -2216,36 +2240,31 @@ function ReservationPreviewModal({
     invalidGuestEmail ||
     (canReserveNative && needsPaymentChoice && !activeOption);
 
-  const primaryLabel = !isSignedIn
-    ? "Continuar reserva"
-    : contextQuery.isLoading
-      ? // El "revisando..." ya vive en la columna izquierda; el CTA no lo repite.
-        "Reservar"
-      : joinWaitlistNow
-        ? "Unirme a la lista de espera"
-        : buyToWaitlist
-          ? "Comprar y unirme a la lista"
-          : classFullNoWaitlist
-            ? "Clase llena"
-            : canReserveNative
-              ? needsPaymentChoice && !activeOption
-                ? "Elige cómo reservar"
-                : needsSeat
-                  ? selectedSeats.length
-                    ? selectedSeats.length > 1
-                      ? `Reservar ${selectedSeats.length} lugares`
-                      : `Reservar lugar ${selectedLabels}`
-                    : "Elige tu lugar en el mapa"
-                  : activeOption?.kind === "membership"
-                    ? "Reservar con mi membresía"
-                    : "Reservar con mi paquete"
-              : needsSeat
-                ? selectedSeats.length
-                  ? selectedSeats.length > 1
-                    ? `Comprar ${selectedSeats.length} lugares`
-                    : `Comprar lugar ${selectedLabels}`
-                  : "Elige tu lugar en el mapa"
-                : "Comprar y reservar";
+  let primaryLabel: string;
+  if (classFullNoWaitlist) {
+    primaryLabel = "Clase llena";
+  } else if (!isSignedIn) {
+    primaryLabel = waitlistCard ? "Unirme a la lista de espera" : "Continuar reserva";
+  } else if (contextQuery.isLoading) {
+    primaryLabel = "Reservar";
+  } else if (joinWaitlistNow) {
+    primaryLabel = "Unirme a la lista de espera";
+  } else if (buyToWaitlist) {
+    primaryLabel = "Comprar y unirme a la lista";
+  } else if (canReserveNative && needsPaymentChoice && !activeOption) {
+    primaryLabel = "Elige cómo reservar";
+  } else if (needsSeat) {
+    const action = canReserveNative ? "Reservar" : "Comprar";
+    primaryLabel = selectedSeats.length > 1
+      ? `${action} ${selectedSeats.length} lugares`
+      : selectedSeats.length === 1
+        ? `${action} lugar ${selectedLabels}`
+        : "Elige tu lugar en el mapa";
+  } else if (canReserveNative) {
+    primaryLabel = activeOption?.kind === "membership" ? "Reservar con mi membresía" : "Reservar con mi paquete";
+  } else {
+    primaryLabel = "Comprar y reservar";
+  }
 
   return (
     <SdkBodyOverlay
@@ -2280,11 +2299,11 @@ function ReservationPreviewModal({
                 <div className="gafa-reservation-summary">
                   <div>
                     <span>Fecha</span>
-                    <strong>{formatDate(getMeetingStart(meeting))}</strong>
+                    <strong>{formatMeetingDay(meeting, locale)}</strong>
                   </div>
                   <div>
                     <span>Horario</span>
-                    <strong>{formatTime(getMeetingStart(meeting), meeting.timezone)}</strong>
+                    <strong>{formatTime(getMeetingStart(meeting), locale, meeting.timezone)}</strong>
                   </div>
                   <div>
                     <span>Coach</span>
@@ -2299,11 +2318,11 @@ function ReservationPreviewModal({
                   </div>
                   <div>
                     <span>Disponibilidad</span>
-                    <strong>{getAvailabilityText(meeting)}</strong>
+                    <strong>{meeting.passed ? "Finalizada" : availabilityLabel(meeting, lang, locale)}</strong>
                   </div>
                 </div>
 
-                {isSignedIn ? (
+                {isSignedIn && !meeting.passed ? (
                   contextQuery.isLoading ? (
                     <div className="gafa-payment-choice-skel" aria-busy="true" aria-live="polite">
                       <span className="gafa-sr-only">Revisando tus paquetes…</span>
@@ -2330,7 +2349,7 @@ function ReservationPreviewModal({
                               {option.kind === "credit" && typeof option.remaining === "number"
                                 ? `${option.remaining} ${option.remaining === 1 ? "crédito" : "créditos"}`
                                 : "Ilimitada"}
-                              {option.expiresAt ? ` · vence ${formatShortDate(option.expiresAt)}` : ""}
+                              {option.expiresAt ? ` · vence ${formatShortDate(option.expiresAt, locale)}` : ""}
                             </span>
                           </span>
                         </label>
@@ -2423,13 +2442,15 @@ function ReservationPreviewModal({
             {flowError ? <p className="gafa-sdk-state gafa-sdk-state--error">{flowError}</p> : null}
 
             <div className="gafa-reservation-actions">
-              <button className="gafa-sdk-button" type="button" disabled={primaryDisabled} onClick={handlePrimary}>
-                {step === "processing"
-                  ? joinWaitlistNow
-                    ? "Uniendo…"
-                    : "Reservando…"
-                  : primaryLabel}
-              </button>
+              {client && !meeting.passed ? (
+                <button className="gafa-sdk-button" type="button" disabled={primaryDisabled} onClick={handlePrimary}>
+                  {step === "processing"
+                    ? joinWaitlistNow
+                      ? "Uniendo…"
+                      : "Reservando…"
+                    : primaryLabel}
+                </button>
+              ) : null}
               <button className="gafa-sdk-button gafa-sdk-button--secondary" type="button" onClick={onClose}>
                 Seguir viendo horarios
               </button>
@@ -2446,9 +2467,9 @@ function ReservationPreviewModal({
             <p className="gafa-reservation-success__when">
               {meeting.service?.name ?? meeting.serviceName ?? meeting.name}
               {" · "}
-              {formatDate(getMeetingStart(meeting))}
+              {formatMeetingDay(meeting, locale)}
               {" · "}
-              {formatTime(getMeetingStart(meeting), meeting.timezone)}
+              {formatTime(getMeetingStart(meeting), locale, meeting.timezone)}
             </p>
 
             {selectedSeats.length || activeOption ? (
@@ -2917,6 +2938,7 @@ function ReservationAuthGate({
   client,
   captcha,
   meeting,
+  locale,
   brandSlug,
   onClose,
   onAuthenticated,
@@ -2924,6 +2946,7 @@ function ReservationAuthGate({
   client: GafaClient;
   captcha?: CaptchaProvider;
   meeting: Meeting;
+  locale: string;
   brandSlug: string;
   onClose: () => void;
   onAuthenticated: () => void;
@@ -2952,7 +2975,7 @@ function ReservationAuthGate({
           <p className="gafa-reservation-auth-meta">
             <span>{meeting.name}</span>
             <span>
-              {formatDate(getMeetingStart(meeting))} · {formatTime(getMeetingStart(meeting), meeting.timezone)}
+              {formatMeetingDay(meeting, locale)} · {formatTime(getMeetingStart(meeting), locale, meeting.timezone)}
             </span>
           </p>
         </div>
@@ -2980,54 +3003,41 @@ const RESERVATION_AUTH_TITLES: Record<AuthStage, string> = {
 };
 
 
-function groupMeetingsByDay(meetings: Meeting[]) {
-  return meetings.reduce<Record<string, Meeting[]>>((groups, meeting) => {
-    const day = new Intl.DateTimeFormat("es-MX", {
-      weekday: "long",
-      month: "long",
-      day: "numeric",
-    }).format(new Date(getMeetingStart(meeting)));
-
-    groups[day] = groups[day] ?? [];
-    groups[day].push(meeting);
-    return groups;
-  }, {});
-}
-
 /**
  * La hora se muestra en la zona de la SEDE, no en la del visitante: alguien que
  * reserva desde otro pais tiene que ver "8:00 am" igual que en la recepcion.
  * La API manda la zona por reunion; si falta, se cae a la del navegador.
  */
-function formatTime(value: string, timeZone?: string) {
-  return new Intl.DateTimeFormat("es-MX", {
+function formatTime(value: string, locale: string, timeZone?: string) {
+  return new Intl.DateTimeFormat(locale, {
     hour: "2-digit",
     minute: "2-digit",
     ...(timeZone ? { timeZone } : {}),
-  }).format(new Date(value));
+  }).format(new Date(value.replace(" ", "T")));
 }
 
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat("es-MX", {
+function formatMeetingDay(meeting: Meeting, locale: string) {
+  const date = new Date(getMeetingStart(meeting).replace(" ", "T"));
+  return formatCalendarDay(date, locale, meeting.timezone ?? meeting.location?.brand?.timeZone);
+}
+
+function formatBookedMeetingMeta(meeting: Meeting, locale: string): string {
+  const start = getMeetingStart(meeting);
+  const timeZone = meeting.timezone ?? meeting.location?.brand?.timeZone;
+  const day = new Intl.DateTimeFormat(locale, {
     weekday: "long",
     month: "long",
     day: "numeric",
-  }).format(new Date(value));
-}
-
-function formatBookedMeetingMeta(meeting: Meeting, lang: SdkLang): string {
-  const date = new Date(getMeetingStart(meeting).replace(" ", "T"));
-  const locale = bookedCopy[lang].locale;
-  const timeZone = meeting.timezone ?? meeting.location?.brand?.timeZone;
-  const day = new Intl.DateTimeFormat(locale, { weekday: "long", month: "long", day: "numeric", timeZone }).format(date);
-  const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", timeZone }).format(date);
+    timeZone,
+  }).format(new Date(start.replace(" ", "T")));
+  const time = formatTime(start, locale, timeZone);
   return `${day} · ${time}`;
 }
 
-function formatShortDate(value: string) {
+function formatShortDate(value: string, locale: string) {
   const date = new Date(value.replace(" ", "T"));
   if (Number.isNaN(date.getTime())) return value.slice(0, 10);
-  return new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "short", year: "numeric" }).format(date);
+  return new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", year: "numeric" }).format(date);
 }
 
 function getMeetingStart(meeting: Meeting): string {
@@ -3066,30 +3076,16 @@ function availabilityLevel(available: number, capacity: number): "green" | "yell
   return "red";
 }
 
-function AvailabilityPill({ meeting, compact = false }: { meeting: Meeting; compact?: boolean }) {
-  const lang = useContext(BookedMeetingActions)?.lang ?? "es";
-  if (meeting.isReserved) {
-    return <span className="gafa-availability-pill gafa-availability-pill--reserved">{bookedCopy[lang].booked}</span>;
-  }
+function AvailabilityPill({ meeting, lang, locale }: { meeting: Meeting; lang: SdkLang; locale: string }) {
+  const { available, capacity } = meetingCapacity(meeting);
+  const state = meeting.isReserved ? "reserved" : showsWaitlistPill(meeting) ? "waitlist" : isSoldOut(meeting) ? "sold-out" : undefined;
+  const level = !state && available != null && capacity != null ? availabilityLevel(available, capacity) : undefined;
 
-  if (showsWaitlistPill(meeting)) {
-    return <span className="gafa-availability-pill gafa-availability-pill--waitlist">Waitlist</span>;
-  }
-
-  if (typeof meeting.available === "number" && meeting.available > 0 && typeof meeting.capacity === "number") {
-    return (
-      <span className="gafa-availability-pill" data-level={availabilityLevel(meeting.available, meeting.capacity)}>
-        {meeting.available}/{meeting.capacity}
-        {compact ? "" : " lugares"}
-      </span>
-    );
-  }
-
-  if (isSoldOut(meeting)) {
-    return <span className="gafa-availability-pill gafa-availability-pill--sold-out">Llena</span>;
-  }
-
-  return <span className="gafa-availability-pill">Disponible</span>;
+  return (
+    <span className={state ? `gafa-availability-pill gafa-availability-pill--${state}` : "gafa-availability-pill"} data-level={level}>
+      {availabilityLabel(meeting, lang, locale)}
+    </span>
+  );
 }
 
 function applyLocalMeetingFilters<T extends Meeting>(

@@ -401,9 +401,9 @@ Van en el `<section data-gf-theme="meetings-calendar">`.
 | `filter-bq-brand-default` | — | Marca inicial (id) |
 | `filter-bq-service-default` | — | Servicio inicial (id) |
 | `filter-bq-staff-default` | — | Coach inicial (id) |
-| `data-bq-calendar-view="day"\|"week"` | `day` | Vista inicial |
+| `data-bq-calendar-view="day"\|"week"` | `day` | Vista inicial. Con el selector activo, el calendario abre en Día por debajo de 600 px. |
 | `data-bq-calendar-visualization="vertical"\|"horizontal"` | — | Alias legacy: vertical=día, horizontal=semana |
-| `data-bq-allow-view-change="false"` | true | Quita el toggle día/semana |
+| `data-bq-allow-view-change="false"` | true | Oculta el selector Día/Semana y fija la vista inicial en todos los tamaños. |
 | `data-gf-limit` | — | Tope de clases (número) |
 | `data-bq-show-description` | — | Se acepta; la nota de clase se pinta si la API la manda |
 | `data-bq-show-week-notes="true"` | off | Vista semanal: texto extra bajo el nombre, sin la `i`. Casa Onze no lo necesita (compañía 146). |

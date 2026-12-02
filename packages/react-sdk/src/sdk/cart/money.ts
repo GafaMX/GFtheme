@@ -41,26 +41,23 @@ export function resolveMoneyCurrency(raw: unknown): MoneyCurrency | null {
     if (upper.length === 3 && /^[A-Z]{3}$/.test(upper)) {
       return { prefix: prefixForCurrencyCode(upper), suffix: upper, code: upper };
     }
-    return { prefix: trimmed, suffix: "", code: upper };
+    return { prefix: trimmed, suffix: "", code: "" };
   }
 
   if (typeof raw === "object") {
     const rec = raw as Record<string, unknown>;
     const codeRaw = rec.code3 ?? rec.code ?? rec.iso;
+    const prefixRaw = rec.prefijo ?? rec.prefix;
+    const suffixRaw = rec.sufijo ?? rec.suffix;
     const code = typeof codeRaw === "string" ? codeRaw.trim().toUpperCase() : "";
-    const prefix =
-      typeof rec.prefijo === "string" && rec.prefijo.trim()
-        ? rec.prefijo.trim()
-        : code
-          ? prefixForCurrencyCode(code)
-          : "";
-    if (!prefix && !code) return null;
-    const suffix =
-      typeof rec.sufijo === "string" && rec.sufijo.trim() ? rec.sufijo.trim() : code;
+    const prefix = typeof prefixRaw === "string" ? prefixRaw.trim() : "";
+    const suffix = typeof suffixRaw === "string" ? suffixRaw.trim() : "";
+    const inferredCode = code || (/^[A-Z]{3}$/.test(suffix) ? suffix : prefix === "Q" ? "GTQ" : prefix === "€" ? "EUR" : "");
+    if (!prefix && !inferredCode) return null;
     return {
-      prefix: prefix || prefixForCurrencyCode(code || "MXN"),
-      suffix,
-      code: code || "MXN",
+      prefix: prefix || prefixForCurrencyCode(inferredCode),
+      suffix: suffix || inferredCode,
+      code: inferredCode,
     };
   }
 
@@ -74,8 +71,8 @@ export function currencySymbolGoesAfter(prefix: string, code = ""): boolean {
   return symbol === "€" || normalized === "EUR";
 }
 
-export function formatMoney(amount: number, prefix = "$", suffix = "", code = ""): string {
-  const formatted = new Intl.NumberFormat("es-MX", {
+export function formatMoney(amount: number, prefix = "$", suffix = "", code = "", locale?: string): string {
+  const formatted = new Intl.NumberFormat(locale, {
     minimumFractionDigits: amount % 1 === 0 ? 0 : 2,
     maximumFractionDigits: 2,
   }).format(amount);
@@ -85,9 +82,9 @@ export function formatMoney(amount: number, prefix = "$", suffix = "", code = ""
   return suffix ? `${withSymbol} ${suffix}` : withSymbol;
 }
 
-export function formatCatalogAmount(amount: number | undefined, currencyRaw: unknown): string | undefined {
+export function formatCatalogAmount(amount: number | undefined, currencyRaw: unknown, locale?: string): string | undefined {
   if (amount == null) return undefined;
   const currency = resolveMoneyCurrency(currencyRaw);
-  if (!currency) return formatMoney(amount, "$", "");
-  return formatMoney(amount, currency.prefix, "", currency.code);
+  if (!currency) return formatMoney(amount, "$", "", "", locale);
+  return formatMoney(amount, currency.prefix, "", currency.code, locale);
 }

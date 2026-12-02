@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { createGafaSdk, type GafaSdk } from "../runtime";
 import { clearStoredToken } from "../client/tokenStorage";
 
@@ -46,17 +46,19 @@ describe("notas extra de la clase en el calendario", () => {
     });
   });
 
-  it("en vista de semana pinta la i con el texto en tooltip, no el párrafo", async () => {
+  it("la i de semana es un botón independiente que abre el detalle público", async () => {
     const root = mountCalendar("week");
+    const info = (await within(root).findAllByRole("button", { name: "Información de la clase" }))[0];
+    expect(info.parentElement?.tagName).toBe("ARTICLE");
+    expect(info.querySelector(".gafa-meeting-extra__tip")?.textContent).toContain(
+      "Trae toalla y zapatos de indoor",
+    );
+    expect(root.querySelector(".gafa-meeting-desc")).toBeNull();
 
-    await waitFor(() => {
-      expect(root.querySelector(".gafa-meeting-extra")).toBeTruthy();
-      expect(root.querySelector(".gafa-meeting-desc")).toBeNull();
-      expect(root.querySelector(".gafa-meeting-extra__tip")?.textContent).toContain(
-        "Trae toalla y zapatos de indoor",
-      );
-      expect(root.querySelector(".gafa-meeting-extra button")).toBeNull();
-    });
+    fireEvent.click(info);
+    const detail = await screen.findByRole("dialog", { name: "Training" });
+    expect(within(detail).getByText(/Trae toalla y zapatos de indoor/)).toBeTruthy();
+    expect(within(detail).queryByLabelText("Contraseña")).toBeNull();
   });
 
   it("si la clase no trae nota, no pinta línea ni i", async () => {

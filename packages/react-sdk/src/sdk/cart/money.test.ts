@@ -17,6 +17,11 @@ describe("resolveMoneyCurrency", () => {
     expect(prefixForCurrencyCode("eur")).toBe("€");
   });
 
+  it("una moneda ambigua conserva el símbolo sin adjudicarle un código", () => {
+    expect(resolveMoneyCurrency({ prefijo: "$" })).toEqual({ prefix: "$", suffix: "", code: "" });
+    expect(resolveMoneyCurrency({ prefijo: "Q" })?.code).toBe("GTQ");
+  });
+
   it("MXN sigue en $", () => {
     expect(resolveMoneyCurrency("MXN")?.prefix).toBe("$");
   });
@@ -31,6 +36,11 @@ describe("formatCatalogAmount", () => {
   it("EUR no usa $ y el símbolo va al final", () => {
     expect(formatCatalogAmount(40, "EUR")).toBe("40€");
     expect(formatCatalogAmount(85, { prefijo: "€", sufijo: "EUR", code3: "EUR" })).toBe("85€");
+  });
+
+  it("utiliza el formato regional configurado por el estudio", () => {
+    expect(formatCatalogAmount(85.5, "EUR", "es-ES")).toBe("85,50€");
+    expect(formatCatalogAmount(85.5, "GTQ", "es-GT")).toBe("Q85.50");
   });
 
   it("sin moneda no inventa GTQ: $ como último recurso", () => {
