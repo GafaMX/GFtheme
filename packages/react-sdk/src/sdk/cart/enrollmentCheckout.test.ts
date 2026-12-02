@@ -61,6 +61,32 @@ describe("runSplitEnrollmentCheckout", () => {
     expect(chargeEnrollment).toHaveBeenCalledTimes(1);
   });
 
+  it("registra la matrícula cubierta por crédito sin cargar la tarjeta guardada", async () => {
+    const reservate = vi.fn(async () => 0);
+    const chargeEnrollment = vi.fn(async () => ({ message: { token: "enroll" } }));
+    const result = await runSplitEnrollmentCheckout({
+      config,
+      lines: [silver, fee],
+      membershipPayment: { message: { token: "mem" }, subscriptionId: "sub_1", recurringPayment: true },
+      membershipStoreCredit: 5,
+      enrollmentStoreCredit: 30,
+      reservate,
+      chargeEnrollment,
+    });
+    expect(result.enrollmentOk).toBe(true);
+    expect(result.enrollmentTotal).toBe(0);
+    expect(reservate).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      lines: [silver],
+      usedStoreCredit: 5,
+    }));
+    expect(reservate).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      lines: [fee],
+      paymentData: undefined,
+      usedStoreCredit: 30,
+    }));
+    expect(chargeEnrollment).not.toHaveBeenCalled();
+  });
+
   it("si el segundo cobro falla, reintenta y avisa en español", async () => {
     const reservate = vi.fn(async (payload: { lines: CartLine[] }) => {
       if (payload.lines[0]?.role === "enrollment") throw new Error("card declined");

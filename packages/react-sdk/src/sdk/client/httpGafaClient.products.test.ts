@@ -87,6 +87,9 @@ describe("getCheckoutConfig store tab", () => {
         return new Response(
           `<div class="CreateReservationFancy--urlReservation">/reservate</div>
            <div class="CreateReservationFancy--productsSelection">[{"id":9,"name":"Agua","price":40,"price_final":40}]</div>
+           <div class="CreateReservationFancy--canRedeemStoreCredit">1</div>
+           <div class="CreateReservationFancy--user">{"id":4412,"total_store_credit":"72.35"}</div>
+           <div class="CreateReservationFancy--currency">{"prefijo":"Q","sufijo":"GTQ","code3":"GTQ","locale":"es-GT"}</div>
            <div class="CreateReservationFancy--payment_types">[]</div>`,
           { status: 200, headers: { "Content-Type": "text/html" } },
         );
@@ -106,6 +109,11 @@ describe("getCheckoutConfig store tab", () => {
     expect(formUrl).toContain("default_store_tab=products");
     expect(formUrl).not.toContain("meetings_id=");
     expect(config?.products).toEqual([expect.objectContaining({ id: 9, name: "Agua", type: "product" })]);
+    expect(config).toMatchObject({
+      canRedeemStoreCredit: true,
+      storeCreditBalance: 72.35,
+      currency: { prefix: "Q", suffix: "GTQ", code: "GTQ", locale: "es-GT" },
+    });
   });
 
   it("con clase no manda default_store_tab", async () => {

@@ -48,6 +48,7 @@ import {
 } from "../cart/giftCard";
 import { partitionGafaFitCart } from "../cart/gafaFitCart";
 import { formatCatalogAmount, resolveMoneyCurrency } from "../cart/money";
+import { roundMoney } from "../cart/storeCredit";
 import { purchaseAmountCap } from "../cart/purchaseCap";
 import { toFormBody } from "./formBody";
 import {
@@ -325,6 +326,10 @@ function buildPurchaseFormBody(payload: InitialPurchasePayload): Record<string, 
   if (payload.checkoutToken) {
     body.checkout_token = payload.checkoutToken;
   }
+  const usedStoreCredit = roundMoney(payload.usedStoreCredit ?? 0);
+  if (usedStoreCredit > 0) {
+    body.used_store_credit = usedStoreCredit.toFixed(2);
+  }
   const seatIds = resolveSeatObjectIds(payload);
   if (seatIds.length) {
     body.map_objectsSelected = seatIds.map((id) => ({ id }));
@@ -344,6 +349,14 @@ function readNumericId(value: unknown): number | null {
   return null;
 }
 
+function readPurchaseTotal(data: Record<string, unknown> | null | undefined): number | undefined {
+  const purchase = data?.purchase;
+  const total = readNumericId(
+    purchase && typeof purchase === "object" ? (purchase as { total?: unknown }).total : undefined,
+  ) ?? readNumericId(data?.total);
+  return total != null && total >= 0 ? total : undefined;
+}
+
 function parsePurchaseResult(data: Record<string, unknown> | null | undefined): InitialPurchaseResult {
   const purchase = data?.purchase;
   const purchaseId =
@@ -359,6 +372,7 @@ function parsePurchaseResult(data: Record<string, unknown> | null | undefined): 
   return {
     purchaseId,
     checkoutToken: typeof data?.checkout_token === "string" ? data.checkout_token : null,
+    total: readPurchaseTotal(data),
     reservationId: reservationId ?? undefined,
     isWaitlist: Boolean(firstRecord?.is_waitlist),
     raw: data,
@@ -1843,7 +1857,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         order?: number;
         pivot?: { front?: number | boolean | null; back?: number | boolean | null };
       };
-      type RawCurrency = { prefijo?: string; sufijo?: string; code3?: string };
+      type RawCurrency = { prefijo?: string; sufijo?: string; code3?: string; locale?: string };
 
       const paymentRaw = parseJsonBlock<RawPaymentType[]>(readFancyBlock(doc, "payment_types")) ?? [];
       const currencyRaw = parseJsonBlock<RawCurrency>(readFancyBlock(doc, "currency"));
@@ -1868,9 +1882,12 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         .map((item) => normalizeCatalogItem(item, "product"))
         .filter((item): item is CatalogItem => Boolean(item));
 
-      const userBlock = parseJsonBlock<{ id?: number; users_id?: number; companies_id?: number }>(
-        readFancyBlock(doc, "user"),
-      );
+      const userBlock = parseJsonBlock<{
+        id?: number;
+        users_id?: number;
+        companies_id?: number;
+        total_store_credit?: string | number | null;
+      }>(readFancyBlock(doc, "user"));
       const locationBlock = parseJsonBlock<{ id?: number; companies_id?: number }>(
         readFancyBlock(doc, "location"),
       );
@@ -1905,12 +1922,14 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         brandSlug: payload.brandSlug,
         locationSlug: payload.locationSlug,
         meetingId: payload.meetingId != null ? Number(payload.meetingId) : undefined,
-        currency:
-          resolveMoneyCurrency(currencyRaw) ?? {
-            prefix: currencyRaw?.prefijo ?? "$",
-            suffix: currencyRaw?.sufijo ?? currencyRaw?.code3 ?? "MXN",
-            code: currencyRaw?.code3 ?? "MXN",
-          },
+        currency: {
+          ...(resolveMoneyCurrency(currencyRaw) ?? brand?.currency ?? {
+            prefix: "$",
+            suffix: "",
+            code: "",
+          }),
+          locale: currencyRaw?.locale || doc.documentElement.lang || undefined,
+        },
         paymentMethods,
         termsConditionsLink: brand?.termsConditionsLink ?? null,
         gafapayClientId: fancyGafaPay?.clientId ?? brand?.gafapayClientId ?? null,
@@ -1921,6 +1940,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         }),
         discountCodesEnabled: Boolean(urlCheckDiscountCode),
         canRedeemStoreCredit: canRedeem === "1" || canRedeem === "true",
+        storeCreditBalance: readNumericId(userBlock?.total_store_credit) ?? 0,
         combos: validCombos,
         memberships: validMemberships,
         products: validProducts,
@@ -2012,7 +2032,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
      */
     async previewPurchase(payload: InitialPurchasePayload) {
       const url = `${baseUrl}/api/brand/${payload.brandSlug}/location/${payload.locationSlug}/reservation/reservate`;
-      await apiPostFormUrl<Record<string, unknown> | null>(
+      const data = await apiPostFormUrl<Record<string, unknown> | null>(
         url,
         buildPurchaseFormBody({
           ...payload,
@@ -2021,6 +2041,8 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
           checkoutToken: undefined,
         }),
       );
+      const total = readPurchaseTotal(data);
+      if (total !== undefined) return { total };
     },
 
     async initialPurchase(payload: InitialPurchasePayload) {

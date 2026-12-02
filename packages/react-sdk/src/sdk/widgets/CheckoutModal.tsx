@@ -43,6 +43,7 @@ import {
   type GafaPaySuccess,
   type GafaPayWidgetProps,
 } from "../payments/gafaPay";
+import { storeCreditLineItems } from "../payments/storeCreditLineItems";
 import { findPurchasableItem, sameCatalogId } from "../cart/findPurchasable";
 import {
   itemAlreadyInCart,
@@ -73,6 +74,13 @@ import {
 } from "../cart/giftCard";
 import { gafaFitProductType } from "../cart/gafaFitCart";
 import { resolveMoneyCurrency } from "../cart/money";
+import {
+  formatStoreCreditMoney,
+  maxStoreCredit,
+  roundMoney,
+  storeCreditCopy,
+  storeCreditNumberFormat,
+} from "../cart/storeCredit";
 import {
   checkoutTokenFromHostedData,
   HostedCheckoutClosedError,
@@ -105,6 +113,7 @@ import {
 import { runSplitEnrollmentCheckout } from "../cart/enrollmentCheckout";
 import { chargeEnrollmentWithSavedCard, enrollmentLineItems } from "../payments/enrollmentCharge";
 import { CloseIcon } from "./sdkIcons";
+import { CheckoutStoreCredit } from "./CheckoutStoreCredit";
 
 /**
  * PayPal cierra la ventana tanto al pagar como al cancelar. Si soltamos el CTA
@@ -341,6 +350,8 @@ export function CheckoutModal({
   const [appliedDiscount, setAppliedDiscount] = useState<DiscountCodeResult | null>(null);
   const [discountStatus, setDiscountStatus] = useState<"idle" | "checking" | "ok" | "error">("idle");
   const [discountError, setDiscountError] = useState<string>();
+  const [requestedStoreCredit, setRequestedStoreCredit] = useState(0);
+  const [serverCreditTotal, setServerCreditTotal] = useState<{ key: string; total: number }>();
   const [convertGift, setConvertGift] = useState(false);
   const [giftCode, setGiftCode] = useState("");
   const [giftStatus, setGiftStatus] = useState<"idle" | "checking" | "ok" | "error">("idle");
@@ -549,6 +560,7 @@ export function CheckoutModal({
 
   const config = configQuery.data;
   const hasTerms = Boolean(config?.termsConditionsLink);
+  const storeCreditEnabled = config?.canRedeemStoreCredit === true;
 
   const relevantLines = classAttached
     ? lines.filter((line) => !brandSlug || line.brandSlug === brandSlug)
@@ -630,8 +642,18 @@ export function CheckoutModal({
     return null;
   }, [combos, memberships, products]);
   const brandCurrency = brandsQuery.data?.find((brand) => brand.slug === brandSlug)?.currency;
-  const currency =
-    config?.currency ?? brandCurrency ?? catalogCurrency ?? { prefix: "$", suffix: "MXN", code: "MXN" };
+  const currency: CheckoutConfig["currency"] =
+    (config?.currency?.code ? config.currency : undefined) ?? brandCurrency ?? catalogCurrency ??
+    { prefix: "$", suffix: "", code: "" };
+  const creditCopy = storeCreditCopy(language ?? currency.locale);
+  const creditFormatter = useMemo(
+    () => storeCreditNumberFormat(currency, language),
+    [currency.code, currency.locale, language],
+  );
+  const checkoutMoney = (amount: number) =>
+    storeCreditEnabled
+      ? formatStoreCreditMoney(amount, currency, creditFormatter)
+      : formatMoney(amount, currency.prefix, "");
 
   // Se prefija UNA vez por (clase, N). Si cambia N se vuelve a ajustar; si el
   // usuario mueve la cantidad a mano después, se respeta.
@@ -801,19 +823,52 @@ export function CheckoutModal({
   const discountableSubtotal = cartSubtotal(discountableLines(relevantLines, enrollmentConfig));
   const discountAmount = resolveDiscountAmount(appliedDiscount, discountableSubtotal);
   const discountLabel = appliedDiscount?.label;
-  const total = Math.max(0, subtotal - discountAmount);
-  const membershipExpectedTotal = Math.max(0, cartSubtotal(chargeLines) - discountAmount);
+  const totalBeforeCredit = Math.max(0, roundMoney(subtotal - discountAmount));
+  const creditBalance = Math.max(0, config?.storeCreditBalance ?? 0);
+  const creditMax = storeCreditEnabled ? maxStoreCredit(creditBalance, totalBeforeCredit) : 0;
+  const usedStoreCredit = Math.min(requestedStoreCredit, creditMax);
+  const expectedTotal = roundMoney(totalBeforeCredit - usedStoreCredit);
+  const creditPaymentKey = JSON.stringify([
+    brandSlug, locationSlug, purchaseKey, selectedMethodId, subtotal, discountAmount,
+    discountStatus === "ok" ? discountCode.trim() : null, resolvedGiftCode(), usedStoreCredit,
+  ]);
+  const creditTotalDiffers = usedStoreCredit > 0 && serverCreditTotal?.key === creditPaymentKey;
+  const total = creditTotalDiffers ? serverCreditTotal.total : expectedTotal;
+  const hostedStripe = selectedMethod?.slug === "stripe" && usedStoreCredit === 0;
+  const enrollmentTotal = roundMoney(enrollmentLine ? enrollmentLine.price * enrollmentLine.amount : 0);
+  const splitEnrollment = Boolean(enrollmentConfig) && enrollmentTotal > 0 && expectedTotal > 0 &&
+    (usedStoreCredit === 0 || roundMoney(cartSubtotal(chargeLines) - discountAmount) > 0);
+  // La matrícula se cobra por separado. Consumir allí primero deja saldo en
+  // el primer cobro cuando hay que guardar la tarjeta para el segundo.
+  const enrollmentCredit = splitEnrollment ? Math.min(usedStoreCredit, enrollmentTotal) : 0;
+  const creditForCharge = roundMoney(usedStoreCredit - enrollmentCredit);
+  const membershipExpectedTotal = splitEnrollment
+    ? Math.max(0, roundMoney(cartSubtotal(chargeLines) - discountAmount - creditForCharge))
+    : expectedTotal;
+  const providerLines = usedStoreCredit > 0 && !splitEnrollment ? relevantLines : chargeLines;
   const isFreeTotal = relevantLines.length > 0 && total <= 0;
   const envWarning = step === "pay" && !isFreeTotal ? stagingPayWarning() : null;
   const cartCount = relevantLines.reduce((sum, line) => sum + line.amount, 0);
 
   const waitingOnTerms = hasTerms && !termsAccepted;
   const waitingOnGift = convertGift && giftStatus !== "ok";
+  const creditLocked = paying || registerOnly;
+  const creditPaymentKeyRef = useRef(creditPaymentKey);
+  creditPaymentKeyRef.current = creditPaymentKey;
+  useEffect(() => {
+    if (usedStoreCredit !== requestedStoreCredit) setRequestedStoreCredit(usedStoreCredit);
+  }, [requestedStoreCredit, usedStoreCredit]);
+  useEffect(() => {
+    setServerCreditTotal((current) => current?.key === creditPaymentKey ? current : undefined);
+  }, [creditPaymentKey]);
+
   const canPay =
     relevantLines.length > 0 &&
     Boolean(profileQuery.data) &&
     !waitingOnTerms &&
     !waitingOnGift &&
+    !(usedStoreCredit > 0 && discountStatus === "checking") &&
+    !creditTotalDiffers &&
     !paying &&
     (isFreeTotal || mockPay || (Boolean(selectedMethod) && paymentReady));
   const purchaseAlreadyClear = purchaseClearKey.current === purchaseKey && purchaseKey.length > 0;
@@ -835,6 +890,10 @@ export function CheckoutModal({
   function resolvedGiftCode(): string | null {
     if (!convertGift || giftStatus !== "ok") return null;
     return normalizeGiftCode(giftCode) || null;
+  }
+
+  function reportCreditTotalChange(serverTotal: number) {
+    showToast(creditCopy.totalChanged(checkoutMoney(serverTotal)), "error");
   }
 
   async function applyDiscount() {
@@ -1186,15 +1245,13 @@ export function CheckoutModal({
         meetingId: reservation?.meetingId,
         reservationId: linkedReservationId,
       });
-      const splitEnrollment =
-        Boolean(enrollmentConfig && enrollmentLine && enrollmentLine.price > 0 && !isFreeTotal);
-
       const reservateSubset = (
         subset: CartLine[],
         extras: {
           paymentData: unknown;
           subscriptionId: string | number | null;
           discountCode: string | null;
+          usedStoreCredit: number;
           subscribe: boolean;
           setPayment: boolean;
         },
@@ -1218,6 +1275,7 @@ export function CheckoutModal({
           subscriptionId: extras.subscriptionId,
           csrfToken: config?.csrfToken ?? null,
           discountCode: extras.discountCode,
+          usedStoreCredit: extras.usedStoreCredit || undefined,
           giftCode: resolvedGiftCode(),
           subscribe: extras.subscribe,
           setPayment: extras.setPayment,
@@ -1235,7 +1293,9 @@ export function CheckoutModal({
             subscriptionId,
             recurringPayment: recurring,
           },
-          discountCode: !registerOnly && discountStatus === "ok" ? discountCode.trim() : null,
+          discountCode: (!registerOnly || usedStoreCredit > 0) && discountStatus === "ok" ? discountCode.trim() : null,
+          membershipStoreCredit: creditForCharge,
+          enrollmentStoreCredit: enrollmentCredit,
           saveCard,
           autoRenew,
           logContext: {
@@ -1246,14 +1306,17 @@ export function CheckoutModal({
             membershipId,
             membershipName: linesSnapshot.find((line) => line.type === "membership")?.name,
           },
-          reservate: (payload) =>
-            reservateSubset(payload.lines, {
+          reservate: async (payload) => {
+            const purchase = await reservateSubset(payload.lines, {
               paymentData: payload.paymentData,
               subscriptionId: payload.subscriptionId,
               discountCode: payload.discountCode,
+              usedStoreCredit: payload.usedStoreCredit ?? 0,
               subscribe: payload.subscribe,
               setPayment: payload.setPayment,
-            }),
+            });
+            return purchase.total;
+          },
           chargeEnrollment: async () => {
             setEnrollmentPhase("charging");
             if (chargeEnrollmentFee) return chargeEnrollmentFee();
@@ -1272,10 +1335,10 @@ export function CheckoutModal({
                 customerPhone: profile.phone ?? undefined,
                 lineItems: enrollmentLineItems(
                   enrollmentLine!.name,
-                  enrollmentLine!.price,
+                  roundMoney(enrollmentTotal - enrollmentCredit),
                   enrollmentLine!.id,
                 ),
-                currency: config?.currency.code,
+                currency: currency.code || undefined,
               },
               generalData: {
                 companiesId: config?.companiesId,
@@ -1297,15 +1360,24 @@ export function CheckoutModal({
           warnCheckout(split.log, split.notice);
         }
         if (split.warning) showToast(split.warning, "error");
+        const paidTotal = usedStoreCredit > 0
+          ? roundMoney((split.membershipTotal ?? membershipExpectedTotal) +
+              (split.enrollmentOk ? split.enrollmentTotal ?? enrollmentTotal - enrollmentCredit : 0))
+          : split.enrollmentOk ? total : membershipExpectedTotal;
+        if (usedStoreCredit > 0 && split.enrollmentOk && paidTotal !== total) {
+          reportCreditTotalChange(paidTotal);
+        }
         setThanks({
           purchaseId: undefined,
           confirmed: true,
           isWaitlist: waitlistPurchase,
-          paidTotal: split.enrollmentOk ? total : membershipExpectedTotal,
+          paidTotal,
           reservationSnapshot,
           linesSnapshot,
           enrollmentWarning: split.warning,
         });
+        if (usedStoreCredit > 0) void configQuery.refetch();
+        setRequestedStoreCredit(0);
         resetAfterPurchase();
         setStep("thanks");
         onCompleted?.({});
@@ -1317,27 +1389,35 @@ export function CheckoutModal({
       // y en producción cae en unpaidPurchase (TypeError $subscribe null).
       // 3 intentos: un 500 no debe dejar Pendiente si el back se recupera.
       // Total $0 (descuento 100% / precio 0): no hay cobro; /reservate sin payment_data.
-      const purchase = await retryReservate((attempt) =>
+      const register = (attempt: number) =>
         reservateSubset(linesSnapshot, {
           paymentData: isFreeTotal ? undefined : paymentData,
           subscriptionId,
-          discountCode: attempt === 0 && !registerOnly && discountStatus === "ok" ? discountCode.trim() : null,
+          discountCode: attempt === 0 && (!registerOnly || usedStoreCredit > 0) && discountStatus === "ok"
+            ? discountCode.trim()
+            : null,
+          usedStoreCredit,
           subscribe: membershipPurchase ? autoRenew : recurring,
           setPayment: membershipPurchase ? saveCard : recurring,
-        }),
-      );
+        });
+      // Sin idempotencia del backend, repetir /reservate podría debitar el saldo otra vez.
+      const purchase = usedStoreCredit > 0 ? await register(0) : await retryReservate(register);
 
       const purchaseId = purchase.purchaseId;
       const reservationId = purchase.reservationId;
+      const paidTotal = usedStoreCredit > 0 && purchase.total !== undefined ? roundMoney(purchase.total) : total;
+      if (usedStoreCredit > 0 && paidTotal !== total) reportCreditTotalChange(paidTotal);
       setThanks({
         purchaseId,
         reservationId,
         confirmed: true,
         isWaitlist: Boolean(purchase.isWaitlist) || waitlistPurchase,
-        paidTotal: total,
+        paidTotal,
         reservationSnapshot,
         linesSnapshot,
       });
+      if (usedStoreCredit > 0) void configQuery.refetch();
+      setRequestedStoreCredit(0);
       resetAfterPurchase();
       setStep("thanks");
       onCompleted?.({ purchaseId, reservationId });
@@ -1388,7 +1468,7 @@ export function CheckoutModal({
   function handleGafaPaySuccess(result: GafaPaySuccess) {
     // Stripe Checkout Session: gafa.fit NO pasa a BuySystemStep aquí.
     // La compra la cierra el poll de initial-purchase-status.
-    if (selectedMethod?.slug === "stripe") {
+    if (hostedStripe) {
       chargedRef.current = true;
       setChargeHold(true);
       setPaying(true);
@@ -1424,24 +1504,30 @@ export function CheckoutModal({
     purchaseId?: number | null;
     reservationId?: number;
     isWaitlist?: boolean;
+    total?: number;
   }) {
     hostedPendingRef.current = null;
     setRegisterOnly(false);
+    const paidTotal = usedStoreCredit > 0 && result.total !== undefined ? roundMoney(result.total) : total;
+    if (usedStoreCredit > 0 && paidTotal !== total) reportCreditTotalChange(paidTotal);
     setThanks({
       purchaseId: result.purchaseId,
       reservationId: result.reservationId,
       confirmed: true,
       isWaitlist: Boolean(result.isWaitlist) || waitlistPurchase,
-      paidTotal: total,
+      paidTotal,
       reservationSnapshot: reservation,
       linesSnapshot: relevantLines,
     });
+    if (usedStoreCredit > 0) void configQuery.refetch();
+    setRequestedStoreCredit(0);
     resetAfterPurchase();
     setStep("thanks");
     onCompleted?.({ purchaseId: result.purchaseId, reservationId: result.reservationId });
   }
 
   async function handleHostedCheckout(data: unknown) {
+    if (selectedMethod?.slug === "stripe" && !hostedStripe) return;
     const profile = profileQuery.data;
     if (!profile || !selectedMethod || !brandSlug || !locationSlug) {
       setPaying(false);
@@ -1463,19 +1549,20 @@ export function CheckoutModal({
         meetingId: reservation?.meetingId,
         reservationId: linkedReservationId,
       }),
-      lines: purchaseLinesPayload(chargeLines.length ? chargeLines : relevantLines),
+      lines: purchaseLinesPayload(providerLines.length ? providerLines : relevantLines),
       paymentTypeId: selectedMethod.id,
       paymentData: data,
       csrfToken: config?.csrfToken ?? null,
       discountCode: discountStatus === "ok" ? discountCode.trim() : null,
       giftCode: resolvedGiftCode(),
+      usedStoreCredit: creditForCharge || undefined,
       checkoutToken,
       ...reservationPurchaseSeats(reservation),
       subscribe: membershipPurchase ? autoRenew : false,
       setPayment: membershipPurchase ? saveCard : false,
     };
 
-    const isStripe = selectedMethod.slug === "stripe";
+    const isStripe = hostedStripe;
     if (!isStripe) setPaying(true);
     hostedAbortRef.current?.abort();
     const abort = new AbortController();
@@ -1508,7 +1595,7 @@ export function CheckoutModal({
       hostedSettledRef.current = true;
       stopPopupWatchRef.current?.();
       stopPopupWatchRef.current = null;
-      await finishHostedPurchase({ purchaseId, reservationId: done.reservationId });
+      await finishHostedPurchase({ purchaseId, reservationId: done.reservationId, total: pending.total });
     } catch (err) {
       if (err instanceof HostedCheckoutClosedError) {
         setPaying(false);
@@ -1525,7 +1612,7 @@ export function CheckoutModal({
   }
 
   async function pollHostedStripe() {
-    if (selectedMethod?.slug !== "stripe" || stripePollLockRef.current) return;
+    if (!hostedStripe || stripePollLockRef.current) return;
     stripePollLockRef.current = true;
     const deadline = Date.now() + 20_000;
     while (!hostedPendingRef.current && Date.now() < deadline) {
@@ -1591,7 +1678,7 @@ export function CheckoutModal({
   // GiftCard / descuento / renovar pueden cambiar después de que el widget
   // ya disparó `initial-payment-created`. Hay que reenviar initial-purchase.
   useEffect(() => {
-    if (selectedMethod?.slug !== "stripe") {
+    if (!hostedStripe) {
       stripeHostedSyncKeyRef.current = stripeHostedSyncKey;
       return;
     }
@@ -1605,7 +1692,7 @@ export function CheckoutModal({
     void handleHostedCheckout(pending.payload.paymentData ?? { message: pending.checkoutToken });
     // handleHostedCheckout vive en el body del componente.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stripeHostedSyncKey, selectedMethod?.slug]);
+  }, [stripeHostedSyncKey, hostedStripe]);
 
   function releaseHostedWait() {
     if (hostedSettledRef.current) return;
@@ -1707,18 +1794,22 @@ export function CheckoutModal({
     };
   }
 
-  async function assertCanPurchase() {
-    if (!client.previewPurchase) return;
+  async function assertCanPurchase(redeemStoreCredit = false) {
+    const credit = redeemStoreCredit ? usedStoreCredit : 0;
+    if (!client.previewPurchase) {
+      if (credit > 0) throw new Error(creditCopy.validationFailed);
+      return true;
+    }
     const profile = profileQuery.data;
     if (!profile || !brandSlug || !locationSlug) {
       throw new Error("No pudimos completar la compra. Recarga e inténtalo de nuevo.");
     }
     const key = cartPurchaseKey(relevantLines);
     const hasExtras =
-      (discountStatus === "ok" && discountCode.trim().length > 0) || Boolean(resolvedGiftCode());
-    if (!hasExtras && purchaseClearKey.current === key) return;
+      (discountStatus === "ok" && discountCode.trim().length > 0) || Boolean(resolvedGiftCode()) || credit > 0;
+    if (!hasExtras && purchaseClearKey.current === key) return true;
     const paymentTypeId = selectedMethod?.id ?? paymentMethods[0]?.id ?? 0;
-    await client.previewPurchase({
+    const result = await client.previewPurchase({
       brandSlug,
       locationSlug,
       userId: config?.userProfileId ?? profile.id,
@@ -1726,16 +1817,25 @@ export function CheckoutModal({
         meetingId: reservation?.meetingId,
         reservationId: linkedReservationId,
       }),
-      lines: purchaseLinesPayload(chargeLines.length ? chargeLines : relevantLines),
+      lines: purchaseLinesPayload(credit > 0 || !chargeLines.length ? relevantLines : chargeLines),
       paymentTypeId,
       csrfToken: config?.csrfToken ?? null,
       discountCode: discountStatus === "ok" ? discountCode.trim() : null,
       giftCode: resolvedGiftCode(),
+      ...(credit > 0 ? { usedStoreCredit: credit } : {}),
       subscribe: membershipPurchase ? autoRenew : false,
       setPayment: membershipPurchase ? saveCard : false,
       ...reservationPurchaseSeats(reservation),
     });
+    if (credit > 0) {
+      if (creditPaymentKeyRef.current !== creditPaymentKey) return false;
+      if (result?.total !== undefined && roundMoney(result.total) !== expectedTotal) {
+        setServerCreditTotal({ key: creditPaymentKey, total: roundMoney(result.total) });
+        return false;
+      }
+    }
     if (!hasExtras) purchaseClearKey.current = key;
+    return true;
   }
 
   // Al entrar a pagar (membresía que sigue en el catálogo, o carrito ya armado)
@@ -1797,6 +1897,7 @@ export function CheckoutModal({
   ]);
 
   async function proceedToPay() {
+    if (usedStoreCredit > 0 && (creditTotalDiffers || discountStatus === "checking" || waitingOnGift)) return;
     if (registerOnly && hostedPendingRef.current?.purchaseId) {
       setPaying(true);
       const pending = hostedPendingRef.current;
@@ -1837,11 +1938,20 @@ export function CheckoutModal({
     if (isFreeTotal) {
       setPaying(true);
       try {
-        await assertCanPurchase();
+        if (!await assertCanPurchase(true)) {
+          setPaying(false);
+          return;
+        }
       } catch (err) {
         setPaying(false);
         reportPayError(err instanceof Error ? err.message : "No pudimos completar la compra.");
         return;
+      }
+      if (usedStoreCredit > 0) {
+        priorPurchasesRef.current = await client.listUserPurchases(brandSlug!)
+          .then((items) => new Set(items.map((item) => item.id)))
+          .catch(() => null);
+        chargeStartedRef.current = Date.now();
       }
       await completePurchase(undefined);
       return;
@@ -1855,7 +1965,10 @@ export function CheckoutModal({
     }
     setPaying(true);
     try {
-      await assertCanPurchase();
+      if (!await assertCanPurchase(true)) {
+        setPaying(false);
+        return;
+      }
     } catch (err) {
       const purged = await purgeRejectedLines(err).catch(() => null);
       setPaying(false);
@@ -1872,6 +1985,10 @@ export function CheckoutModal({
       priorPurchasesRef.current = await client.listUserPurchases(brandSlug!)
         .then((items) => new Set(items.map((item) => item.id)))
         .catch(() => null);
+      if (usedStoreCredit > 0 && creditPaymentKeyRef.current !== creditPaymentKey) {
+        setPaying(false);
+        return;
+      }
       chargeStartedRef.current = Date.now();
       handleGafaPaySuccess({
         message: { mock: true, kind: "membership" },
@@ -1935,7 +2052,7 @@ export function CheckoutModal({
   }
 
   function handlePayClick() {
-    if (reviewingPurchase || purchaseNotice) return;
+    if (reviewingPurchase || purchaseNotice || creditTotalDiffers) return;
     if (!relevantLines.length) {
       reportPayError("Agrega un paquete o membresía para continuar.");
       return;
@@ -1968,7 +2085,7 @@ export function CheckoutModal({
     void proceedToPay();
   }
 
-  const blockDismiss = chargeHold && step !== "thanks";
+  const blockDismiss = (chargeHold || (usedStoreCredit > 0 && paying)) && step !== "thanks";
 
   function requestClose() {
     if (blockDismiss) return;
@@ -2033,24 +2150,33 @@ export function CheckoutModal({
                         : "Elige tu plan"
                       : "Pago"}
                 </h2>
-                <p>
-                  {step === "auth"
-                    ? AUTH_COPY[authStage].description
-                    : step === "shop"
-                      ? reservation
-                        ? waitlistPurchase
-                          ? "Al pagar te sumamos a la lista de espera y se descuenta el crédito."
-                          : guestPackMissing
-                            ? classCombos.length
-                              ? `Para reservar ${guestSeatCount} lugares necesitas un paquete de esta clase con al menos ${guestSeatCount} créditos. Elige uno de la lista.`
-                              : `Para reservar ${guestSeatCount} lugares necesitas un paquete de esta clase con al menos ${guestSeatCount} créditos. No hay paquetes en línea para esta clase; escríbele al estudio.`
-                            : "Estos son los planes que aplican para esta clase."
-                        : "Agrega paquetes o membresías."
-                      : isFreeTotal
-                        ? "El total es $0. Confirma el pedido."
-                        : "Revisa tu pedido y paga de forma segura. Si quieres agregar más, vuelve al paso anterior."}
-                </p>
+                {step !== "pay" || usedStoreCredit === 0 ? (
+                  <p>
+                    {step === "auth"
+                      ? AUTH_COPY[authStage].description
+                      : step === "shop"
+                        ? reservation
+                          ? waitlistPurchase
+                            ? "Al pagar te sumamos a la lista de espera y se descuenta el crédito."
+                            : guestPackMissing
+                              ? classCombos.length
+                                ? `Para reservar ${guestSeatCount} lugares necesitas un paquete de esta clase con al menos ${guestSeatCount} créditos. Elige uno de la lista.`
+                                : `Para reservar ${guestSeatCount} lugares necesitas un paquete de esta clase con al menos ${guestSeatCount} créditos. No hay paquetes en línea para esta clase; escríbele al estudio.`
+                              : "Estos son los planes que aplican para esta clase."
+                          : "Agrega paquetes o membresías."
+                        : isFreeTotal
+                          ? "El total es $0. Confirma el pedido."
+                          : "Revisa tu pedido y paga de forma segura. Si quieres agregar más, vuelve al paso anterior."}
+                  </p>
+                ) : null}
               </header>
+
+                {step === "pay" && usedStoreCredit > 0 && !isFreeTotal && !creditTotalDiffers && !reviewingPurchase ? (
+                  <div className="gafa-checkout-credit-notice">
+                    <strong>{creditCopy.fromCredit(checkoutMoney(usedStoreCredit))}</strong>
+                    <p>{creditCopy.remainder(checkoutMoney(total))}</p>
+                  </div>
+                ) : null}
 
               {step === "auth" ? (
                 <div className="gafa-checkout-auth">
@@ -2192,6 +2318,10 @@ export function CheckoutModal({
                     </p>
                   ) : null}
                 </>
+              ) : creditTotalDiffers ? (
+                <p className="gafa-sdk-state gafa-sdk-state--error" role="alert">
+                  {creditCopy.totalChanged(checkoutMoney(total))}
+                </p>
               ) : reviewingPurchase ? (
                 <PaySkeleton withMethods={!isFreeTotal} label="Revisando tu compra…" />
               ) : isFreeTotal ? (
@@ -2208,8 +2338,8 @@ export function CheckoutModal({
                     </svg>
                   </span>
                   <div>
-                    <strong>Pedido cubierto</strong>
-                    <p>No hace falta tarjeta ni PayPal.</p>
+                    <strong>{usedStoreCredit > 0 ? creditCopy.fullyCovered : "Pedido cubierto"}</strong>
+                    {usedStoreCredit === 0 ? <p>No hace falta tarjeta ni PayPal.</p> : null}
                   </div>
                 </div>
               ) : (
@@ -2217,13 +2347,16 @@ export function CheckoutModal({
                   methods={paymentMethods}
                   selectedMethodId={selectedMethodId}
                   onSelectMethod={(id) => {
+                    if (creditLocked && usedStoreCredit > 0) return;
                     setSelectedMethodId(id);
                   }}
                   configLoading={configQuery.isLoading}
                   config={config}
+                  currencyCode={currency.code}
                   gafaPayFrontUrl={gafaPayFrontUrl}
-                  lines={chargeLines}
+                  lines={providerLines}
                   discountAmount={discountAmount}
+                  storeCreditChargeTotal={usedStoreCredit > 0 ? (splitEnrollment ? membershipExpectedTotal : total) : undefined}
                   mockPay={mockPay}
                   enrollmentLabel={enrollmentLine ? feeLabel : undefined}
                   customer={{
@@ -2241,7 +2374,7 @@ export function CheckoutModal({
                     if (selectedMethod?.slug === "recurrente" || selectedMethod?.slug === "paypal") {
                       startHostedPopupWatch();
                     }
-                    if (selectedMethod?.slug === "stripe") {
+                    if (hostedStripe) {
                       void pollHostedStripe();
                     }
                   }}
@@ -2286,7 +2419,7 @@ export function CheckoutModal({
                             ? hostedPendingRef.current?.purchaseId
                               ? "Revisar pago"
                               : "Registrar compra"
-                            : `Pagar ${formatMoney(total, currency.prefix, "")}`,
+                            : creditCopy.pay(checkoutMoney(total)),
                           busyLabel: "Esperando el pago…",
                           busy: paying,
                           disabled:
@@ -2321,7 +2454,7 @@ export function CheckoutModal({
                     ? "Carrito vacío"
                     : `${cartCount} ${cartCount === 1 ? "artículo" : "artículos"}`}
                 </span>
-                <strong>{formatMoney(total, currency.prefix, "")}</strong>
+                <strong>{checkoutMoney(total)}</strong>
                 <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true">
                   <path d="M2 9L7 4l5 5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
@@ -2345,7 +2478,7 @@ export function CheckoutModal({
                       {reservationSeatCaption(reservation)}
                     </small>
                   </div>
-                  {blockDismiss ? null : <RemoveClassButton onClick={dropPendingClass} />}
+                  {blockDismiss || (creditLocked && usedStoreCredit > 0) ? null : <RemoveClassButton onClick={dropPendingClass} />}
                 </div>
               ) : null}
 
@@ -2373,7 +2506,7 @@ export function CheckoutModal({
                   <small>Agrega algo del catálogo para continuar.</small>
                 </div>
               ) : (
-                <ul className="gafa-checkout__lines">
+                <ul className="gafa-checkout__lines" inert={creditLocked && usedStoreCredit > 0}>
                   {relevantLines.map((line) => {
                     const lockedLine = Boolean(line.locked || isEnrollmentLine(line, enrollmentConfig));
                     return (
@@ -2391,7 +2524,7 @@ export function CheckoutModal({
                           <LineQty line={line} onSetAmount={setAmount} />
                         )}
                         <strong className="gafa-checkout__line-price">
-                          {formatMoney(line.price * line.amount, currency.prefix, "")}
+                          {checkoutMoney(line.price * line.amount)}
                         </strong>
                         {lockedLine ? (
                           <span className="gafa-checkout__line-lock" title="Se quita si quitas la membresía">
@@ -2415,7 +2548,21 @@ export function CheckoutModal({
               )}
 
               {step === "pay" ? (
-                <div className="gafa-checkout__extras">
+                <div className="gafa-checkout__extras" inert={creditLocked && usedStoreCredit > 0}>
+                  {storeCreditEnabled ? (
+                    <CheckoutStoreCredit
+                      key={`${brandSlug}:${config?.userProfileId ?? profileQuery.data?.id}`}
+                      balance={creditBalance}
+                      max={creditMax}
+                      amount={usedStoreCredit}
+                      total={total}
+                      currency={currency}
+                      formatter={creditFormatter}
+                      copy={creditCopy}
+                      locked={creditLocked}
+                      onChange={setRequestedStoreCredit}
+                    />
+                  ) : null}
                   {config?.discountCodesEnabled !== false && client.checkDiscountCode ? (
                     <PromoDisclosure
                       kind="discount"
@@ -2497,7 +2644,7 @@ export function CheckoutModal({
                 </div>
               ) : null}
 
-              {step === "pay" || step === "auth" ? (
+              {(step === "pay" || step === "auth") && !(creditLocked && usedStoreCredit > 0) ? (
                 <CrossSellOffer
                   placement="pay"
                   title={crossSell?.payTitle}
@@ -2512,22 +2659,28 @@ export function CheckoutModal({
               ) : null}
 
               <div className="gafa-checkout__total">
-                {discountAmount > 0 ? (
+                {discountAmount > 0 || usedStoreCredit > 0 ? (
                   <div className="gafa-checkout__total-row">
-                    <span>Subtotal</span>
-                    <span>{formatMoney(subtotal, currency.prefix, "")}</span>
+                    <span>{creditCopy.subtotal}</span>
+                    <span>{checkoutMoney(subtotal)}</span>
                   </div>
                 ) : null}
                 {discountAmount > 0 ? (
                   <div className="gafa-checkout__total-row gafa-checkout__total-row--discount">
-                    <span>Descuento</span>
-                    <span>−{formatMoney(discountAmount, currency.prefix, "")}</span>
+                    <span>{creditCopy.discount}</span>
+                    <span>−{checkoutMoney(discountAmount)}</span>
                   </div>
                 ) : null}
-                <div className="gafa-checkout__total-row gafa-checkout__total-row--grand">
-                  <span>Total</span>
+                {usedStoreCredit > 0 ? (
+                  <div className="gafa-checkout__total-row gafa-checkout__total-row--discount">
+                    <span>{creditCopy.summary}</span>
+                    <span>−{checkoutMoney(usedStoreCredit)}</span>
+                  </div>
+                ) : null}
+                <div className="gafa-checkout__total-row gafa-checkout__total-row--grand" aria-live="polite">
+                  <span>{creditCopy.total}</span>
                   <strong>
-                    {formatMoney(total, currency.prefix, "")}
+                    {checkoutMoney(total)}
                     <em>{currency.suffix}</em>
                   </strong>
                 </div>
@@ -2558,7 +2711,7 @@ export function CheckoutModal({
               ) : (
                 <div
                   className="gafa-checkout__cta-wrap"
-                  data-paypal={selectedMethod?.slug === "paypal" ? "true" : undefined}
+                  data-paypal={!isFreeTotal && selectedMethod?.slug === "paypal" ? "true" : undefined}
                   data-paypal-locked={
                     selectedMethod?.slug === "paypal" && waitingOnTerms ? "true" : undefined
                   }
@@ -2569,6 +2722,7 @@ export function CheckoutModal({
                     type="button"
                     disabled={
                       paying ||
+                      creditTotalDiffers ||
                       reviewingPurchase ||
                       relevantLines.length === 0 ||
                       (!registerOnly && !waitingOnTerms && !canPay)
@@ -2590,16 +2744,17 @@ export function CheckoutModal({
                           ? "Revisar pago"
                           : "Registrar compra"
                         : isFreeTotal
-                          ? "Confirmar pedido"
-                          : `Pagar ${formatMoney(total, currency.prefix, "")}`}
+                          ? creditCopy.confirm
+                          : creditCopy.pay(checkoutMoney(total))}
                   </button>
-                  {selectedMethod?.slug === "paypal" ? (
+                  {!isFreeTotal && selectedMethod?.slug === "paypal" && usedStoreCredit === 0 ? (
                     <div id={PAYPAL_CTA_HIT_ID} className="gafa-checkout__paypal-hit" aria-hidden="true" />
                   ) : null}
                 </div>
               )}
 
-              {!blockDismiss && !reviewingPurchase && (step === "pay" || step === "auth") ? (
+              {!blockDismiss && !reviewingPurchase && !(creditLocked && usedStoreCredit > 0) &&
+                (step === "pay" || step === "auth") ? (
                 <button
                   className="gafa-checkout__backlink"
                   type="button"
@@ -2618,6 +2773,7 @@ export function CheckoutModal({
             thanks={thanks}
             firstName={profileQuery.data?.firstName}
             currency={currency}
+            formatAmount={storeCreditEnabled ? checkoutMoney : undefined}
             onClose={onClose}
             crossSellTitle={crossSell?.thanksTitle}
             offers={(offerQuery.data ?? []).filter(
@@ -2806,9 +2962,11 @@ function PayPanel({
   onSelectMethod,
   configLoading,
   config,
+  currencyCode,
   gafaPayFrontUrl,
   lines,
   discountAmount,
+  storeCreditChargeTotal,
   customer,
   onSuccess,
   onHostedCheckout,
@@ -2829,9 +2987,11 @@ function PayPanel({
   onSelectMethod: (id: number) => void;
   configLoading: boolean;
   config?: CheckoutConfig;
+  currencyCode: string;
   gafaPayFrontUrl?: string;
   lines: CartLine[];
   discountAmount: number;
+  storeCreditChargeTotal?: number;
   customer: { email?: string; firstName?: string; lastName?: string; phone?: string };
   onSuccess: (result: GafaPaySuccess) => void;
   onHostedCheckout: (data: unknown) => void;
@@ -2893,9 +3053,9 @@ function PayPanel({
 
   // lineItems con el descuento repartido, igual que el fancy v1.
   const lineItems = useMemo<GafaPayLineItem[]>(() => {
-    let remaining = discountAmount;
+    let remaining = storeCreditChargeTotal === undefined ? discountAmount : 0;
     const sorted = [...lines].sort((a, b) => a.price - b.price);
-    return sorted.map((line) => {
+    const items = sorted.map((line) => {
       const unit = line.price;
       let perUnitDiscount = 0;
       if (remaining > 0) {
@@ -2917,7 +3077,8 @@ function PayPanel({
         totalPrice: Math.max(0, unit - perUnitDiscount),
       };
     });
-  }, [lines, discountAmount]);
+    return storeCreditChargeTotal === undefined ? items : storeCreditLineItems(items, storeCreditChargeTotal);
+  }, [lines, discountAmount, storeCreditChargeTotal]);
 
   const clientId = config?.gafapayClientId;
   const clientSecret = config?.gafapayClientSecret;
@@ -2929,7 +3090,7 @@ function PayPanel({
         customerEmail: customer.email,
         customerPhone: customer.phone,
         lineItems,
-        currency: config?.currency.code,
+        currency: currencyCode || undefined,
       },
       generalData: {
         companiesId: config?.companiesId,
@@ -2971,7 +3132,7 @@ function PayPanel({
         if (typeof recurringPayment === "boolean") handlersRef.current.onAutoRenew?.(recurringPayment);
       },
     }),
-    [lineItems, config?.companiesId, config?.locationId, config?.userProfileId, config?.usersId, config?.currency.code, config?.termsConditionsLink, selected?.slug, customer.email, customer.firstName, customer.lastName, customer.phone, membershipOptions, lines, clientId, clientSecret, discountAmount],
+    [lineItems, config?.companiesId, config?.locationId, config?.userProfileId, config?.usersId, currencyCode, config?.termsConditionsLink, selected?.slug, customer.email, customer.firstName, customer.lastName, customer.phone, membershipOptions, lines, clientId, clientSecret, discountAmount],
   );
 
   // Cambios de carrito/cliente actualizan props sin re-montar: tirar el iframe
@@ -2980,6 +3141,9 @@ function PayPanel({
   propsRef.current = widgetProps;
 
   const slug = selected?.slug;
+  const legacyCreditStripe = slug === "stripe" && storeCreditChargeTotal !== undefined;
+  const hostedStripe = slug === "stripe" && !legacyCreditStripe;
+  const initialOrderTotal = legacyCreditStripe || slug === "paypal" ? storeCreditChargeTotal : undefined;
   const colorScheme = useGafaThemeOptional()?.scheme ?? "light";
 
   // El wrap de color no debe remountar GafaPay: al cleanup se perdía Stripe.js
@@ -3014,8 +3178,8 @@ function PayPanel({
       const runtime = await loadGafaPay({
         clientId,
         clientSecret,
-        scriptUrl: slug === "stripe" ? undefined : gafaPayFrontUrl,
-        method: slug,
+        scriptUrl: hostedStripe ? undefined : gafaPayFrontUrl,
+        method: legacyCreditStripe ? undefined : slug,
       });
       if (cancelled || !mountRef.current) return;
       // PaypalPayment del frontpay exige checkout.js ANTES de pintar el
@@ -3026,9 +3190,11 @@ function PayPanel({
       if (slug === "paypal") stopPaypalCapture = installPayPalButtonCapture();
       const container = mountRef.current;
       islandRef.current?.unmount();
-      islandRef.current = mountGafaPayWidget(runtime, container, slug, propsRef.current);
+      islandRef.current = legacyCreditStripe
+        ? mountGafaPayWidget(runtime, container, slug, propsRef.current, { legacy: true })
+        : mountGafaPayWidget(runtime, container, slug, propsRef.current);
       await waitForWidgetContent(container, widgetContentTimeoutMs(), {
-        requireIframe: slug === "stripe",
+        requireIframe: hostedStripe,
       });
     };
 
@@ -3059,7 +3225,7 @@ function PayPanel({
       islandRef.current?.unmount();
       islandRef.current = null;
     };
-  }, [slug, clientId, clientSecret, gafaPayFrontUrl, mountNonce, mockPay]);
+  }, [slug, clientId, clientSecret, gafaPayFrontUrl, mountNonce, mockPay, hostedStripe, initialOrderTotal, legacyCreditStripe]);
 
   useEffect(() => {
     // checkout.js no tolera un segundo render: el botón se duplica / parpadea.
@@ -3136,6 +3302,7 @@ function PayPanel({
         className="gafa-checkout-paymount"
         data-state={loadState}
         data-method={slug || undefined}
+        data-store-credit={storeCreditChargeTotal !== undefined ? "true" : undefined}
         data-membership={membershipOptions ? "true" : undefined}
         data-busy={slug === "paypal" && paypalBusy ? "true" : undefined}
         data-locked={slug === "paypal" && paypalLocked ? "true" : undefined}
@@ -3183,7 +3350,11 @@ function PayPanel({
             ) : null}
           </div>
         ) : null}
-        <div className="gafa-checkout-paymount__island gafa-pay-native" ref={mountRef} />
+        <div
+          className="gafa-checkout-paymount__island gafa-pay-native"
+          ref={mountRef}
+          inert={slug === "paypal" && storeCreditChargeTotal !== undefined}
+        />
 
         {membershipOptions ? (
           <div
@@ -3350,6 +3521,7 @@ function ThanksPanel({
   thanks,
   firstName,
   currency,
+  formatAmount,
   onClose,
   crossSellTitle,
   offers,
@@ -3367,6 +3539,7 @@ function ThanksPanel({
   } | null;
   firstName?: string;
   currency: { prefix: string; suffix: string };
+  formatAmount?: (value: number) => string;
   onClose: () => void;
   crossSellTitle?: string;
   offers?: Array<{ item: CatalogItem; brandSlug?: string }>;
@@ -3436,7 +3609,9 @@ function ThanksPanel({
           <li className="gafa-checkout-thanks__total">
             <span>{isFreeOrder ? "Total" : "Total pagado"}</span>
             <strong>
-              {formatMoney(paidTotal, currency.prefix, currency.suffix)}
+              {formatAmount
+                ? [formatAmount(paidTotal), currency.suffix].filter(Boolean).join(" ")
+                : formatMoney(paidTotal, currency.prefix, currency.suffix)}
             </strong>
           </li>
         </ul>
