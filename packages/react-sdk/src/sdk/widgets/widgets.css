@@ -834,7 +834,6 @@
   font-weight: 700;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-transform: capitalize;
   white-space: nowrap;
 }
 
@@ -1855,10 +1854,10 @@
    el resto del contenido usa el ancho completo. */
 .gafa-meeting-card[data-compact="true"][data-has-photo="true"] .gafa-availability-pill {
   max-width: calc(100% - 40px);
-  white-space: nowrap;
 }
 
-.gafa-meeting-card[data-booked="true"] {
+.gafa-meeting-card[data-booked="true"],
+.gafa-meeting-card[data-has-info="true"] {
   cursor: default;
   padding: 0;
 }
@@ -1884,6 +1883,15 @@
 .gafa-meeting-card[data-compact="true"] .gafa-meeting-card__open {
   --gafa-control-padding: 0.45rem 0.5rem 0.15rem;
   padding: 0.45rem 0.5rem 0.15rem;
+}
+
+.gafa-meeting-card[data-has-info="true"] .gafa-meeting-card__top {
+  padding-inline-end: 44px;
+}
+
+.gafa-meeting-card[data-has-info="true"]:not([data-booked]) .gafa-meeting-card__open {
+  --gafa-control-padding: 0.55rem 0.65rem;
+  padding: 0.55rem 0.65rem;
 }
 
 .gafa-meeting-card__booked {
@@ -2071,14 +2079,20 @@
   word-break: break-word;
 }
 
-/* Compact week: no cabe una línea extra. La `i` no es un button (la card ya
-   lo es) — hover muestra el texto; el tap abre el detalle con el texto completo. */
+/* Vista semanal: el botón de información abre el detalle completo. */
 .gafa-meeting-extra {
+  --gafa-control-bg: transparent;
+  --gafa-control-border: 0;
+  --gafa-control-min-height: 44px;
+  --gafa-control-padding: 0;
+  align-items: center;
   display: inline-flex;
-  flex-shrink: 0;
-  /* static: el tooltip se ancla a la card (position: relative), no a la i.
-     Si se ancla a la i, overflow-x del week-grid lo recorta. */
-  position: static;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  position: absolute;
 }
 
 .gafa-meeting-extra__mark {
@@ -2101,8 +2115,7 @@
 }
 
 .gafa-meeting-extra:hover .gafa-meeting-extra__tip,
-.gafa-meeting-card:focus-visible .gafa-meeting-extra__tip,
-.gafa-meeting-card__open:focus-visible .gafa-meeting-extra__tip {
+.gafa-meeting-extra:focus-visible .gafa-meeting-extra__tip {
   display: block;
 }
 
@@ -2116,15 +2129,15 @@
   display: none;
   font-size: 0.75rem;
   font-weight: 500;
-  left: 0.5rem;
   line-height: 1.45;
   padding: 0.55rem 0.7rem;
   pointer-events: none;
   position: absolute;
-  right: 0.5rem;
-  top: 2.35rem;
+  right: 0;
+  top: 100%;
   white-space: normal;
-  width: auto;
+  width: max-content;
+  max-width: 10rem;
   z-index: 8;
 }
 
@@ -6088,7 +6101,7 @@ svg.gafa-acct-qr__image {
   text-align: center;
 }
 
-/* Clases que ya pasaron: visibles pero apagadas, sin accion. */
+/* Clases que ya pasaron: se conserva la información de la clase. */
 .gafa-meeting-card[data-passed="true"] {
   cursor: default;
   opacity: 0.45;

@@ -5,6 +5,7 @@ import type {
   CartLineType,
   CatalogItem,
   CheckoutConfig,
+  CheckoutCurrency,
   DiscountCodeResult,
   GafaClient,
   InitialPurchasePayload,
@@ -23,6 +24,8 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { SdkBodyOverlay } from "./SdkBodyOverlay";
 import { StudioLogo } from "./StudioLogo";
 import type { CaptchaProvider } from "../captcha/CaptchaProvider";
+import { resolveSdkLocale } from "../locale";
+import { parseSdkLang } from "./bookedMeeting";
 import { isSoldOut, offersWaitlist } from "../client/meetingAvailability";
 import { findOneCreditCombo, resolveSeatObjectIds } from "../reservation/simultaneousSeats";
 import {
@@ -189,6 +192,7 @@ export type CheckoutModalProps = {
   membershipEnrollment?: unknown;
   /** SDK language (es / en / fr). Default enrollment copy follows this when the brand omits `label`. */
   language?: string;
+  locale?: string;
   /**
    * Checkout de prueba: no carga GafaPay ni cobra tarjetas reales.
    * También se enciende con `MOCK_PAY` o `?mock-pay=1`.
@@ -282,11 +286,13 @@ export function CheckoutModal({
   crossSell: crossSellProp,
   membershipEnrollment: membershipEnrollmentProp,
   language,
+  locale: localeProp,
   mockPay: mockPayProp,
   chargeEnrollmentFee,
   onClose,
   onCompleted,
 }: CheckoutModalProps) {
+  const locale = resolveSdkLocale(localeProp ?? language, parseSdkLang(language));
   const showMembershipOptions = readShowMembershipOptions(undefined, showMembershipOptionsProp);
   const crossSell = useMemo(() => parseCrossSell(crossSellProp), [crossSellProp]);
   const enrollmentConfig = useMemo(
@@ -629,9 +635,13 @@ export function CheckoutModal({
     }
     return null;
   }, [combos, memberships, products]);
-  const brandCurrency = brandsQuery.data?.find((brand) => brand.slug === brandSlug)?.currency;
-  const currency =
-    config?.currency ?? brandCurrency ?? catalogCurrency ?? { prefix: "$", suffix: "MXN", code: "MXN" };
+  const brandCurrency = brandsQuery.data?.find((brand) => brand.slug === brandSlug)?.currency ??
+    meeting?.location?.brand?.currency;
+  const formCurrency = config?.currency;
+  const currency: CheckoutDisplayCurrency = {
+    ...(formCurrency?.code ? formCurrency : brandCurrency ?? catalogCurrency ?? formCurrency ?? { prefix: "", suffix: "", code: "" }),
+    locale,
+  };
 
   // Se prefija UNA vez por (clase, N). Si cambia N se vuelve a ajustar; si el
   // usuario mueve la cantidad a mano después, se respeta.
@@ -663,7 +673,7 @@ export function CheckoutModal({
       type: "combo",
       name: oneCredit.name,
       price,
-      priceLabel: formatMoney(price, currency.prefix, ""),
+      priceLabel: formatCheckoutAmount(price, currency),
       brandSlug,
       locationSlug,
       amount: guestSeatCount,
@@ -972,7 +982,7 @@ export function CheckoutModal({
       type,
       name: item.name,
       price,
-      priceLabel: formatMoney(price, currency.prefix, ""),
+      priceLabel: formatCheckoutAmount(price, currency),
       brandSlug: slug,
       locationSlug,
       expirationLabel: item.expirationDays ? `Expira en ${item.expirationDays} días` : undefined,
@@ -1021,7 +1031,7 @@ export function CheckoutModal({
         type: match.type,
         name: match.item.name,
         price,
-        priceLabel: formatMoney(price, currency.prefix, ""),
+        priceLabel: formatCheckoutAmount(price, currency),
         brandSlug: match.brandSlug,
         locationSlug: locationSlugProp,
         expirationLabel: match.item.expirationDays ? `Expira en ${match.item.expirationDays} días` : undefined,
@@ -1275,7 +1285,7 @@ export function CheckoutModal({
                   enrollmentLine!.price,
                   enrollmentLine!.id,
                 ),
-                currency: config?.currency.code,
+                currency: currency.code || undefined,
               },
               generalData: {
                 companiesId: config?.companiesId,
@@ -2014,7 +2024,7 @@ export function CheckoutModal({
                   <span className="gafa-checkout__context-dot" aria-hidden="true" />
                   <span className="gafa-checkout__context-text">
                     {reservation.serviceName ?? reservation.meetingName} ·{" "}
-                    {formatMeetingWhen(reservation.startsAt, reservation.timezone)}
+                    {formatMeetingWhen(reservation.startsAt, currency.locale, reservation.timezone)}
                   </span>
                   {blockDismiss ? null : <RemoveClassButton onClick={dropPendingClass} />}
                 </div>
@@ -2214,6 +2224,7 @@ export function CheckoutModal({
                 </div>
               ) : (
                 <PayPanel
+                  currencyCode={currency.code || undefined}
                   methods={paymentMethods}
                   selectedMethodId={selectedMethodId}
                   onSelectMethod={(id) => {
@@ -2286,7 +2297,7 @@ export function CheckoutModal({
                             ? hostedPendingRef.current?.purchaseId
                               ? "Revisar pago"
                               : "Registrar compra"
-                            : `Pagar ${formatMoney(total, currency.prefix, "")}`,
+                            : `Pagar ${formatCheckoutAmount(total, currency)}`,
                           busyLabel: "Esperando el pago…",
                           busy: paying,
                           disabled:
@@ -2321,7 +2332,7 @@ export function CheckoutModal({
                     ? "Carrito vacío"
                     : `${cartCount} ${cartCount === 1 ? "artículo" : "artículos"}`}
                 </span>
-                <strong>{formatMoney(total, currency.prefix, "")}</strong>
+                <strong>{formatCheckoutAmount(total, currency)}</strong>
                 <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true">
                   <path d="M2 9L7 4l5 5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
@@ -2341,7 +2352,7 @@ export function CheckoutModal({
                   <div className="gafa-checkout__reserve-chip-text">
                     <strong>{reservation.serviceName ?? reservation.meetingName}</strong>
                     <small>
-                      {formatMeetingWhen(reservation.startsAt, reservation.timezone)}
+                      {formatMeetingWhen(reservation.startsAt, currency.locale, reservation.timezone)}
                       {reservationSeatCaption(reservation)}
                     </small>
                   </div>
@@ -2391,7 +2402,7 @@ export function CheckoutModal({
                           <LineQty line={line} onSetAmount={setAmount} />
                         )}
                         <strong className="gafa-checkout__line-price">
-                          {formatMoney(line.price * line.amount, currency.prefix, "")}
+                          {formatCheckoutAmount(line.price * line.amount, currency)}
                         </strong>
                         {lockedLine ? (
                           <span className="gafa-checkout__line-lock" title="Se quita si quitas la membresía">
@@ -2515,19 +2526,19 @@ export function CheckoutModal({
                 {discountAmount > 0 ? (
                   <div className="gafa-checkout__total-row">
                     <span>Subtotal</span>
-                    <span>{formatMoney(subtotal, currency.prefix, "")}</span>
+                    <span>{formatCheckoutAmount(subtotal, currency)}</span>
                   </div>
                 ) : null}
                 {discountAmount > 0 ? (
                   <div className="gafa-checkout__total-row gafa-checkout__total-row--discount">
                     <span>Descuento</span>
-                    <span>−{formatMoney(discountAmount, currency.prefix, "")}</span>
+                    <span>−{formatCheckoutAmount(discountAmount, currency)}</span>
                   </div>
                 ) : null}
                 <div className="gafa-checkout__total-row gafa-checkout__total-row--grand">
                   <span>Total</span>
                   <strong>
-                    {formatMoney(total, currency.prefix, "")}
+                    {formatCheckoutAmount(total, currency)}
                     <em>{currency.suffix}</em>
                   </strong>
                 </div>
@@ -2591,7 +2602,7 @@ export function CheckoutModal({
                           : "Registrar compra"
                         : isFreeTotal
                           ? "Confirmar pedido"
-                          : `Pagar ${formatMoney(total, currency.prefix, "")}`}
+                          : `Pagar ${formatCheckoutAmount(total, currency)}`}
                   </button>
                   {selectedMethod?.slug === "paypal" ? (
                     <div id={PAYPAL_CTA_HIT_ID} className="gafa-checkout__paypal-hit" aria-hidden="true" />
@@ -2750,7 +2761,7 @@ function ProductCard({
   onAdd,
 }: {
   item: CatalogItem;
-  currency: { prefix: string; suffix: string; code: string };
+  currency: CheckoutDisplayCurrency;
   inCartAmount: number;
   onAdd: () => void;
 }) {
@@ -2759,7 +2770,7 @@ function ProductCard({
   const atCap = cap != null && inCartAmount >= cap;
   const compareAt =
     item.hasDiscount && item.price != null && item.priceFinal != null && item.price > item.priceFinal
-      ? formatMoney(item.price, currency.prefix, "")
+      ? formatCheckoutAmount(item.price, currency)
       : null;
   return (
     <article className="gafa-checkout-product" data-in-cart={inCartAmount > 0 ? "true" : undefined}>
@@ -2776,7 +2787,7 @@ function ProductCard({
 
       <div className="gafa-checkout-product__price">
         {compareAt ? <s>{compareAt}</s> : null}
-        <strong>{formatMoney(price, currency.prefix, "")}</strong>
+        <strong>{formatCheckoutAmount(price, currency)}</strong>
       </div>
       <h3>{item.name}</h3>
       <p className="gafa-checkout-product__meta">
@@ -2801,6 +2812,7 @@ function ProductCard({
 }
 
 function PayPanel({
+  currencyCode,
   methods,
   selectedMethodId,
   onSelectMethod,
@@ -2824,6 +2836,7 @@ function PayPanel({
   mockPay,
   enrollmentLabel,
 }: {
+  currencyCode?: string;
   methods: CheckoutConfig["paymentMethods"];
   selectedMethodId: number | null;
   onSelectMethod: (id: number) => void;
@@ -2929,7 +2942,7 @@ function PayPanel({
         customerEmail: customer.email,
         customerPhone: customer.phone,
         lineItems,
-        currency: config?.currency.code,
+        currency: currencyCode,
       },
       generalData: {
         companiesId: config?.companiesId,
@@ -2971,7 +2984,7 @@ function PayPanel({
         if (typeof recurringPayment === "boolean") handlersRef.current.onAutoRenew?.(recurringPayment);
       },
     }),
-    [lineItems, config?.companiesId, config?.locationId, config?.userProfileId, config?.usersId, config?.currency.code, config?.termsConditionsLink, selected?.slug, customer.email, customer.firstName, customer.lastName, customer.phone, membershipOptions, lines, clientId, clientSecret, discountAmount],
+    [lineItems, config?.companiesId, config?.locationId, config?.userProfileId, config?.usersId, currencyCode, config?.termsConditionsLink, selected?.slug, customer.email, customer.firstName, customer.lastName, customer.phone, membershipOptions, lines, clientId, clientSecret, discountAmount],
   );
 
   // Cambios de carrito/cliente actualizan props sin re-montar: tirar el iframe
@@ -3366,7 +3379,7 @@ function ThanksPanel({
     enrollmentWarning?: string;
   } | null;
   firstName?: string;
-  currency: { prefix: string; suffix: string };
+  currency: CheckoutDisplayCurrency;
   onClose: () => void;
   crossSellTitle?: string;
   offers?: Array<{ item: CatalogItem; brandSlug?: string }>;
@@ -3414,7 +3427,7 @@ function ThanksPanel({
           <span>Tu clase</span>
           <strong>{reservation.serviceName ?? reservation.meetingName}</strong>
           <p>
-            {formatMeetingWhen(reservation.startsAt, reservation.timezone)}
+            {formatMeetingWhen(reservation.startsAt, currency.locale, reservation.timezone)}
             {reservation.locationName ? ` · ${reservation.locationName}` : ""}
             {reservationSeatCaption(reservation)}
           </p>
@@ -3430,13 +3443,13 @@ function ThanksPanel({
                 {line.name}
                 {line.amount > 1 ? ` × ${line.amount}` : ""}
               </span>
-              <strong>{formatMoney(line.price * line.amount, currency.prefix, "")}</strong>
+              <strong>{formatCheckoutAmount(line.price * line.amount, currency)}</strong>
             </li>
           ))}
           <li className="gafa-checkout-thanks__total">
             <span>{isFreeOrder ? "Total" : "Total pagado"}</span>
             <strong>
-              {formatMoney(paidTotal, currency.prefix, currency.suffix)}
+              {formatCheckoutAmount(paidTotal, currency, true)}
             </strong>
           </li>
         </ul>
@@ -3469,7 +3482,7 @@ function CrossSellOffer({
   placement: "pay" | "thanks";
   title?: string;
   offers: Array<{ item: CatalogItem; brandSlug?: string }>;
-  currency: { prefix: string; suffix: string };
+  currency: CheckoutDisplayCurrency;
   reservationId?: number;
   onAdd: (item: CatalogItem, brandSlug?: string) => void;
 }) {
@@ -3498,7 +3511,7 @@ function CrossSellOffer({
                 {offer.item.expirationDays ? <span>Vigencia {offer.item.expirationDays} días</span> : null}
               </div>
               <strong className="gafa-checkout__cross-sell-price">
-                {formatMoney(price, currency.prefix, "")}
+                {formatCheckoutAmount(price, currency)}
               </strong>
               <button
                 className="gafa-checkout__cross-sell-add"
@@ -3628,10 +3641,16 @@ function CheckField({
   );
 }
 
-function formatMeetingWhen(value: string, timeZone?: string) {
+type CheckoutDisplayCurrency = CheckoutCurrency & { locale: string };
+
+function formatCheckoutAmount(amount: number, currency: CheckoutDisplayCurrency, withSuffix = false) {
+  return formatMoney(amount, currency.prefix, withSuffix ? currency.suffix : "", currency.code, currency.locale);
+}
+
+function formatMeetingWhen(value: string, locale: string, timeZone?: string) {
   const date = new Date(value.includes("T") ? value : value.replace(" ", "T"));
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("es-MX", {
+  return new Intl.DateTimeFormat(locale, {
     weekday: "short",
     day: "numeric",
     month: "short",

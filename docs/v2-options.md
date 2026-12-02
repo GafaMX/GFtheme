@@ -47,7 +47,8 @@ Query de prueba (no uses en producción): `?buq-env=` y `?hub-url=`. Nada más.
 | `CAPTCHA_SECRET_KEY` | `captchaSecretKey` | no | **prohibido** | Default compartido. gafa.fit la pide desde el browser. Hay que mandar las **dos** para pisar el default. |
 | `TOKENMOVIL` | `tokenMovil` | no | sí | SSO app. |
 | `IMAGES` | `images` | no | sí | `{ "provider": "cloudflare" \| "none" }`. |
-| `language` | `language` | no | sí | `es` / `en`. Hoy **no cambia copy**. No lo prometas. |
+| `language` | `language` | no | sí | Idioma de los textos traducidos del SDK. Admite `es`, `en` y `fr`, también con región. |
+| `locale` | `locale` | no | sí | Formato regional de fechas y precios, por ejemplo `es-ES` o `es-GT`. Si se omite, se usa `language`. |
 | `CROSS_SELL` | `crossSell` | no | sí | Ofertas en el footer de “Tu pedido” (pago) y en thank you. Títulos libres + hasta 3 IDs de gafa.fit. |
 | `MEMBERSHIP_ENROLLMENT` | `membershipEnrollment` | no | sí | Fee de alta en la **primera** compra de membresía. Default **off**. El texto lo pone `label` (default **Inscripción**). The Base Pozuelo (compañía **204**) debe usar `"label": "Matrícula"`. Combo **3491**, membresías 1272/1271/1204. Inventario: [`v2-sdk-inventory.md`](v2-sdk-inventory.md). Receta: [`v2-pozuelo-inscripcion.md`](v2-pozuelo-inscripcion.md). |
 

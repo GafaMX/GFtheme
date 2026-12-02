@@ -51,6 +51,13 @@ describe("formulario -> partial", () => {
     expect(roundTrip({})).toEqual({});
   });
 
+  it("guarda el idioma y la configuración regional del estudio", () => {
+    const draft = draftFromConfig({});
+    draft.language = "fr";
+    draft.locale = "fr-CA";
+    expect(sanitizeHubRemoteConfig(configFromDraft({}, draft))).toEqual({ language: "fr", locale: "fr-CA" });
+  });
+
   it("prende Concierge con true cuando no hay nada que ajustar", () => {
     const draft = draftFromConfig({});
     draft.conciergeEnabled = true;

@@ -9,7 +9,7 @@ import {
   unmanagedPaths,
   validateDraft,
   parseCatalogToken,
-} from "/configModel.js?v=ratings-hub-1";
+} from "/configModel.js?v=v2-ux-1";
 import { h, ratingComment } from "/dom.js?v=ratings-xss-1";
 
 const root = document.getElementById("root");
@@ -314,16 +314,15 @@ function renderLogin() {
       h("div", { class: "login-kicker" }, "Buq"),
       h("h1", {}, "Hub"),
       h("p", {}, "El tablero de lo que está pasando en el SDK. Sitios, reservas, compras — con nombres, no con IDs."),
-      h("label", { for: "admin-password" }, "Contraseña"),
+      h("label", { for: "admin-password" }, "Llave de operación"),
       h("input", {
         id: "admin-password",
         name: "password",
         type: "password",
         autocomplete: "current-password",
-        placeholder: "Tu llave de operación",
       }),
       state.env && state.env !== "production" ? h("p", { class: "muted" }, "Local: buq-hub-dev") : null,
-      h("p", { class: "error" }, state.error),
+      state.error ? h("p", { class: "error", role: "alert" }, state.error) : null,
       h("button", { class: "btn wide", type: "submit" }, "Entrar"),
     ),
   );

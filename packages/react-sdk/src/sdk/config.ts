@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { parseSdkLang } from "./widgets/bookedMeeting";
+import { resolveSdkLocale } from "./locale";
 import type { GafaBrandTheme } from "./theme/theme";
 import { withBuqEnvironment, type BuqEnvironmentId } from "./config/buqEnvironments";
 import { coerceFlag } from "./cart/membershipPayOptions";
@@ -109,7 +110,8 @@ export const sdkConfigSchema = z
     // compartido. Un socio pisa con las DOS llaves juntas, no con una suelta.
     captchaPublicKey: z.string().optional(),
     captchaSecretKey: z.string().optional(),
-    language: z.string().optional().transform(parseSdkLang).pipe(z.enum(["es", "en", "fr"])),
+    language: z.string().optional(),
+    locale: z.string().optional(),
     /**
      * Backend de Buq. Default production. `staging` = buq.com.mx (Stripe nuevo),
      * `development` = buq.technology. Tambien se puede poner solo `GAFA_FIT_URL`.
@@ -172,7 +174,11 @@ export const sdkConfigSchema = z
      */
     concierge: z.union([z.boolean(), z.record(z.string(), z.unknown())]).optional(),
   })
-  .passthrough();
+  .passthrough()
+  .transform((input) => {
+    const language = parseSdkLang(input.language);
+    return { ...input, language, locale: resolveSdkLocale(input.locale ?? input.language, language) };
+  });
 
 export type GafaSdkConfig = z.infer<typeof sdkConfigSchema> & {
   theme?: GafaBrandTheme;
@@ -196,6 +202,7 @@ const legacyOptionsSchema = z
   .object({
     GAFA_FIT_URL: z.string().optional(),
     language: z.string().optional(),
+    locale: z.string().optional(),
     COMPANY_ID: z.union([z.string(), z.number()]),
     API_CLIENT: z.union([z.string(), z.number()]).optional(),
     API_SECRET: z.string().optional(),
@@ -248,6 +255,7 @@ export function legacyOptionsToConfig(input: unknown): GafaSdkConfig {
   return parseGafaSdkConfig({
     apiBaseUrl: legacyOptions.GAFA_FIT_URL,
     language: legacyOptions.language,
+    locale: legacyOptions.locale,
     companyId: legacyOptions.COMPANY_ID,
     publicClientId: legacyOptions.API_CLIENT,
     clientSecret: legacyOptions.API_SECRET,

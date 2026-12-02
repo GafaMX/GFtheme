@@ -101,7 +101,7 @@ describe("Reservado con Cancelar", () => {
     await waitFor(() => expect(status.textContent).toBe("Cancelamos tu reserva."));
     expect(getToasts()).toEqual([]);
     expect(post).toHaveBeenCalledExactlyOnceWith("https://example.test/api/me/brand/fitspin-cancun/reservation-future/4/cancel", expect.objectContaining({ method: "POST" }));
-    expect(await screen.findByText("2/10 lugares")).toBeTruthy();
+    expect(await screen.findByText("Quedan 2")).toBeTruthy();
     expect(screen.queryByText("Reservado · Lugar 4")).toBeNull();
   });
 
@@ -167,7 +167,7 @@ describe("Reservado con Cancelar", () => {
     click(opener);
     expect(within(sheet()).getByText("Tus lugares")).toBeTruthy();
     expect(within(sheet()).getAllByRole("listitem")).toHaveLength(2);
-    expect(within(sheet()).getByText(/24 de noviembre.*04:00/)).toBeTruthy();
+    expect(within(sheet()).getByText(/24 de noviembre.*16:00/)).toBeTruthy();
     click(within(sheet()).getByRole("button", { name: "Cancelar los 2 lugares" }));
     expect(confirm().getAttribute("aria-label")).toBe("¿Cancelar tus 2 lugares?");
     expect(within(confirm()).getByText("Se cancelarán los lugares 4 y 7")).toBeTruthy();
