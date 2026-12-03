@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { browserBannerCopy } from "./browser/frases";
 import {
   GAFA_SDK_FALLBACK_BUNDLE,
   GAFA_SDK_GITHUB_TIP,
@@ -47,8 +48,19 @@ describe("gafa-sdk-loader.js", () => {
   afterEach(() => {
     delete host.__GAFA_SDK_LOADER__;
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     document.head.innerHTML = "";
     document.body.innerHTML = "";
+    // Give the loader a successful mount to release any pending timeout/listeners.
+    window.GafaThemeSDK = { mount: vi.fn() } as unknown as Window["GafaThemeSDK"];
+    window.dispatchEvent(new Event("buq:sdk:ready"));
+    delete window.GafaThemeSDK;
+    vi.useRealTimers();
+    document.documentElement.removeAttribute("lang");
+    document.documentElement.removeAttribute("data-gf-autoscan");
+    document.documentElement.removeAttribute("data-gafa-browser-banner-dismissed");
+    sessionStorage.removeItem("gafa-sdk:browser-banner-dismissed");
+    window.history.replaceState(null, "", "/");
     sessionStorage.removeItem("gafa-sdk-cdn-sha");
     sessionStorage.removeItem("gafa-sdk-password-reset-link");
   });
@@ -127,5 +139,89 @@ describe("gafa-sdk-loader.js", () => {
       const injected = [...document.querySelectorAll("script")].map((node) => node.getAttribute("src"));
       expect(injected).toContain(GAFA_SDK_FALLBACK_BUNDLE);
     });
+  });
+
+  function startPendingLoader() {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn().mockReturnValue(new Promise(() => undefined)));
+    // eslint-disable-next-line no-eval
+    eval(readFileSync(LOADER_PATH, "utf8"));
+  }
+
+  it.each([
+    { configured: "es-MX", html: "en", lang: "es" },
+    { configured: "en-GB", html: "fr", lang: "en" },
+    { configured: "", html: "fr-CA", lang: "fr" },
+    { configured: "", html: "", lang: "es" },
+  ] as const)("shows localized plain DOM after nine seconds ($configured, $html)", ({ configured, html, lang }) => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (iPhone) Instagram");
+    document.documentElement.lang = html;
+    document.body.innerHTML = `<script data-gafa-options type="application/json">{"language":"${configured}"}</script>`;
+    startPendingLoader();
+
+    vi.advanceTimersByTime(8999);
+    expect(screen.queryByRole("region")).toBeNull();
+    vi.advanceTimersByTime(1);
+    const copy = browserBannerCopy[lang];
+    const banner = screen.getByRole("region", { name: copy.title });
+    expect(banner.getAttribute("lang")).toBe(lang);
+    expect(within(banner).getByText(copy.ios)).toBeTruthy();
+    expect(within(banner).queryByRole("link")).toBeNull();
+
+    const close = within(banner).getByRole("button", { name: copy.dismiss });
+    close.focus();
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(screen.queryByRole("region")).toBeNull();
+    expect(sessionStorage.getItem("gafa-sdk:browser-banner-dismissed")).toBe("1");
+  });
+
+  it("offers the Android intent even when sessionStorage throws", () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 14; wv)");
+    vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => {
+      throw new DOMException("The operation is insecure", "SecurityError");
+    });
+    document.documentElement.lang = "en";
+    document.body.innerHTML = `
+      <script data-gf-options type="application/json">{"THEME":{"colors":{"brand":"#176b58"}}}</script>
+    `;
+    window.history.replaceState(null, "", "/calendar?location=2");
+    startPendingLoader();
+    vi.advanceTimersByTime(9000);
+
+    const banner = screen.getByRole("region", { name: "Open in your browser" });
+    expect(banner.style.getPropertyValue("--gafa-banner-brand")).toBe("#176b58");
+    expect(within(banner).getByRole("link", { name: "Open in Chrome" }).getAttribute("href")).toBe(
+      `intent://${window.location.host}/calendar?location=2#Intent;scheme=https;package=com.android.chrome;end`,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss notice" }));
+    expect(screen.queryByRole("region")).toBeNull();
+    expect(document.documentElement.hasAttribute("data-gafa-browser-banner-dismissed")).toBe(true);
+  });
+
+  it("shows the timeout if the SDK exists but the calendar never mounted, then clears it on mount", () => {
+    document.body.innerHTML = '<div data-gf-theme="meetings-calendar"></div>';
+    window.GafaThemeSDK = { mount: vi.fn() } as unknown as Window["GafaThemeSDK"];
+    startPendingLoader();
+    vi.advanceTimersByTime(9000);
+    expect(screen.getByRole("region")).toBeTruthy();
+
+    document.querySelector("[data-gf-theme]")?.setAttribute("data-gafa-sdk-root", "1");
+    window.dispatchEvent(new Event("buq:sdk:mounted"));
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("stays hidden when the calendar mounts within the timeout", () => {
+    document.body.innerHTML = '<div data-gafa-v2="meetings-calendar" data-gafa-sdk-root="1"></div>';
+    window.GafaThemeSDK = { mount: vi.fn() } as unknown as Window["GafaThemeSDK"];
+    startPendingLoader();
+    vi.advanceTimersByTime(9000);
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("honors dismissal from an earlier page in the same session", () => {
+    sessionStorage.setItem("gafa-sdk:browser-banner-dismissed", "1");
+    startPendingLoader();
+    vi.advanceTimersByTime(9000);
+    expect(screen.queryByRole("region")).toBeNull();
   });
 });

@@ -30,6 +30,10 @@ Sitios que siguen en v1 (`main.min.js`) no cargan esta URL y no se enteran del p
 6. **No hagas Stop + Run** “por si acaso”. El secreto ya apunta a `cdn-live`; no hace falta tocar Replit.
 7. **No crees `cdn-live-2`, `cdn-live-3`, etc.** jsDelivr cachea ramas (hasta 12 h en el edge, 7 días en el browser). Rotar el nombre obliga a editar **todos** los sitios. El loader + bundle stampado existe precisamente para no hacer eso. La rama `cdn-live-2` que quedó de un apuro se puede ignorar.
 
+## Navegadores dentro de apps
+
+Si el navegador bloquea el almacenamiento web, el SDK V2 usa la memoria de la página para que el calendario pueda cargar. Al recargar se pierden la sesión y las preferencias que solo se guardaron en memoria. En navegadores integrados compatibles, o si el almacenamiento está bloqueado, se muestra el aviso «Abrir en tu navegador». En Android ofrece abrir Chrome y en iPhone o iPad indica cómo abrir Safari. El loader también muestra el aviso si el SDK no se monta en unos nueve segundos. Si lo cierras, se recuerda durante la sesión de la pestaña, o solo en la página actual si el almacenamiento de sesión está bloqueado.
+
 ## Regla permanente: `v2/main` y `cdn-live` salen juntas
 
 **SIEMPRE.** Un cambio que llega a `v2/main` también avanza `cdn-live`. Un hotfix que se publica a `cdn-live` también aterriza en `v2/main`. No se deja una rama adelante de la otra.

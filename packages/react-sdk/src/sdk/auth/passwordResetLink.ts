@@ -1,3 +1,4 @@
+import { safeStorage } from "../storage/safeStorage";
 /**
  * Link del correo de "olvidé mi contraseña".
  *
@@ -128,21 +129,11 @@ function liveLocationBlobs(): string[] {
 }
 
 function storedBlob(): string {
-  try {
-    if (typeof sessionStorage === "undefined") return "";
-    return sessionStorage.getItem(PASSWORD_RESET_STORAGE_KEY) || "";
-  } catch {
-    return "";
-  }
+  return safeStorage.getItem("session", PASSWORD_RESET_STORAGE_KEY) ?? "";
 }
 
 function persistBlob(raw: string): void {
-  try {
-    if (typeof sessionStorage === "undefined" || !raw) return;
-    sessionStorage.setItem(PASSWORD_RESET_STORAGE_KEY, raw);
-  } catch {
-    // Safari privado u origen opaco
-  }
+  if (raw) safeStorage.setItem("session", PASSWORD_RESET_STORAGE_KEY, raw);
 }
 
 /**
@@ -170,13 +161,7 @@ export function hasPasswordResetLink(): boolean {
 }
 
 export function clearPasswordResetLink(): void {
-  try {
-    if (typeof sessionStorage !== "undefined") {
-      sessionStorage.removeItem(PASSWORD_RESET_STORAGE_KEY);
-    }
-  } catch {
-    // ignore
-  }
+  safeStorage.removeItem("session", PASSWORD_RESET_STORAGE_KEY);
   if (typeof window === "undefined" || !window.location || !window.history) return;
   const { search, hash } = stripPasswordResetParams(`${window.location.search}${window.location.hash}`);
   try {

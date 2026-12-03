@@ -1,3 +1,4 @@
+import { safeStorage } from "../storage/safeStorage";
 import { SDK_VERSION } from "../version";
 import type { SdkAnalyticsEvent, TrackInput } from "./events";
 
@@ -30,15 +31,11 @@ const USER_KEY = "gafa-sdk:hub-user";
 const USER_PROFILE_KEY = "gafa-sdk:hub-profile";
 
 function readSessionId(): string {
-  try {
-    const existing = sessionStorage.getItem(SESSION_KEY);
-    if (existing) return existing;
-    const id = createId();
-    sessionStorage.setItem(SESSION_KEY, id);
-    return id;
-  } catch {
-    return createId();
-  }
+  const existing = safeStorage.getItem("session", SESSION_KEY);
+  if (existing) return existing;
+  const id = createId();
+  safeStorage.setItem("session", SESSION_KEY, id);
+  return id;
 }
 
 function createId(): string {
@@ -180,42 +177,16 @@ export const noopTracker: SdkTracker = {
 };
 
 function storageGet(key: string): string | null {
-  try {
-    return localStorage.getItem(key) ?? sessionStorage.getItem(key);
-  } catch {
-    try {
-      return sessionStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  }
+  return safeStorage.getItem("local", key) ?? safeStorage.getItem("session", key);
 }
 
 function storageSet(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-    return;
-  } catch {
-    // fallback
-  }
-  try {
-    sessionStorage.setItem(key, value);
-  } catch {
-    // ignore
-  }
+  if (!safeStorage.setItem("local", key, value)) safeStorage.setItem("session", key, value);
 }
 
 function storageRemove(key: string): void {
-  try {
-    localStorage.removeItem(key);
-  } catch {
-    // ignore
-  }
-  try {
-    sessionStorage.removeItem(key);
-  } catch {
-    // ignore
-  }
+  safeStorage.removeItem("local", key);
+  safeStorage.removeItem("session", key);
 }
 
 function readStoredUserId(): number | null {

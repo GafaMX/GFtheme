@@ -1,0 +1,66 @@
+.gafa-sdk .gafa-browser-banner {
+  position: fixed;
+  z-index: 9990;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: min(32rem, calc(100% - 24px));
+  padding: 12px;
+  border: 1px solid var(--gafa-color-border);
+  border-radius: var(--gafa-radius-md);
+  background: var(--gafa-color-surface-raised);
+  color: var(--gafa-color-text);
+  box-shadow: var(--gafa-shadow-card);
+  font-size: 14px;
+  line-height: 1.4;
+  text-align: start;
+}
+
+.gafa-browser-banner__content {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 0 3px 3px;
+}
+
+.gafa-browser-banner__content strong {
+  display: block;
+  font-size: 1.125rem;
+}
+
+.gafa-browser-banner__content p {
+  margin: 4px 0 0;
+  color: var(--gafa-color-text);
+}
+
+.gafa-sdk .gafa-browser-banner :is(.gafa-browser-banner__chrome, .gafa-browser-banner__dismiss) {
+  --gafa-control-min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.gafa-sdk .gafa-browser-banner__chrome {
+  --gafa-control-bg: var(--gafa-color-primary);
+  --gafa-control-fg: var(--gafa-color-primary-text);
+  --gafa-control-padding: 0 12px;
+  border-radius: var(--gafa-radius-md);
+  margin-top: 10px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.gafa-sdk .gafa-browser-banner__dismiss {
+  --gafa-control-border: 1px solid var(--gafa-color-border);
+  flex: 0 0 44px;
+}
+
+.gafa-sdk .gafa-browser-banner :focus-visible {
+  --gafa-control-shadow: 0 0 0 2px var(--gafa-color-text);
+}
