@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveLoginCopy } from "../public/loginCopy.js";
+import { resolveLoginCopy } from "../public/loginCopy.js?v=hub-login-1";
 
 describe("Hub login copy", () => {
   it.each([

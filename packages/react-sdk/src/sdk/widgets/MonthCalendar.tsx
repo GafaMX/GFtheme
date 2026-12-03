@@ -53,9 +53,15 @@ export function MonthCalendar({
     return Array.from({ length: 12 }, (_, month) => formatter.format(new Date(2020, month, 1)));
   }, [locale]);
   const weekdays = useMemo(() => {
-    const formatter = new Intl.DateTimeFormat(locale, { weekday: "narrow" });
-    return Array.from({ length: 7 }, (_, index) => formatter.format(new Date(2020, 5, index + 1)));
-  }, [locale]);
+    const week = Array.from({ length: 7 }, (_, index) => new Date(2020, 5, index + 1));
+    if (lang === "es") {
+      const narrow = new Intl.DateTimeFormat(locale, { weekday: "narrow" });
+      const labels = week.map((date) => narrow.format(date));
+      if (new Set(labels).size === week.length) return labels;
+    }
+    const short = new Intl.DateTimeFormat(locale, { weekday: "short" });
+    return week.map((date) => short.format(date).slice(0, 2));
+  }, [lang, locale]);
 
   const prevMonth = new Date(monthCursor.getFullYear(), monthCursor.getMonth() - 1, 1);
   const nextMonth = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 1);

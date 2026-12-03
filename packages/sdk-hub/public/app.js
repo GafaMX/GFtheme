@@ -11,7 +11,7 @@ import {
   parseCatalogToken,
 } from "/configModel.js?v=ratings-hub-1";
 import { h, ratingComment } from "/dom.js?v=ratings-xss-1";
-import { resolveLoginCopy } from "/loginCopy.js";
+import { resolveLoginCopy } from "/loginCopy.js?v=hub-login-1";
 
 const root = document.getElementById("root");
 

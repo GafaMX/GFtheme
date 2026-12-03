@@ -84,6 +84,23 @@ describe("ventana semanal desde hoy", () => {
   });
 
   it.each([
+    ["en-GB", "Mo Tu We Th Fr Sa Su"],
+    ["fr-CA", "lu ma me je ve sa di"],
+    ["es-ES", "L M X J V S D"],
+    ["es-MX", "lu ma mi ju vi sá do"],
+  ])("muestra encabezados únicos de lunes a domingo para %s", async (language, expected) => {
+    sdk = createGafaSdk({ ...CONFIG, language }, { useMockClient: true });
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    sdk.mountCalendar(root, { view: "day" });
+
+    await waitFor(() => expect(root.querySelector(".gafa-calendar-date-button")).toBeTruthy());
+    fireEvent.click(root.querySelector(".gafa-calendar-date-button")!);
+    const headings = Array.from(root.querySelectorAll(".gafa-datepicker__weekdays span"));
+    expect(headings.map((heading) => heading.textContent)).toEqual(expected.split(" "));
+  });
+
+  it.each([
     ["es", "1 lugar", "40 lugares"],
     ["en", "1 spot", "40 spots"],
     ["fr", "1 place", "40 places"],
