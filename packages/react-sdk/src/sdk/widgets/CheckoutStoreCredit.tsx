@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from "react";
-import { formatStoreCreditMoney, parseStoreCredit, storeCreditCopy } from "../cart/storeCredit";
+import { ambiguousStoreCreditInput, formatStoreCreditMoney, parseStoreCredit, storeCreditCopy } from "../cart/storeCredit";
 import type { MoneyCurrency } from "../cart/money";
 
 export function CheckoutStoreCredit({
@@ -95,7 +95,7 @@ export function CheckoutStoreCredit({
                 const value = event.target.value;
                 const numericDraft = /^[\d.,\s]*$/.test(value) ? value : "";
                 const next = parseStoreCredit(numericDraft, formatter);
-                setDraft(next > max ? null : numericDraft);
+                setDraft(next > max || ambiguousStoreCreditInput.test(numericDraft.replace(/\s/g, "")) ? null : numericDraft);
                 setShowMax(next > max);
                 onChange(Math.min(next, max));
               }}

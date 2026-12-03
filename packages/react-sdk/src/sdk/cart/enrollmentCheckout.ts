@@ -121,7 +121,7 @@ export async function runSplitEnrollmentCheckout(input: {
       };
     } catch (error) {
       lastError = error;
-      if (registeringWithCredit) break;
+      if (registeringWithCredit) throw error;
       if (attempt + 1 < ENROLLMENT_CHARGE_ATTEMPTS) await wait(400);
     }
   }

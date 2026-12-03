@@ -48,6 +48,8 @@ export function formatStoreCreditMoney(amount: number, currency: MoneyCurrency, 
     : `${currency.prefix}${number}`;
 }
 
+export const ambiguousStoreCreditInput = /^\d+[.,]\d{3}$/;
+
 export function parseStoreCredit(value: string, formatter: Intl.NumberFormat): number {
   const text = value.replace(/\s/g, "");
   if (!/^(?:\d+(?:[.,]\d+)*[.,]?|[.,]\d+)$/.test(text)) return 0;
@@ -57,11 +59,14 @@ export function parseStoreCredit(value: string, formatter: Intl.NumberFormat): n
   if (comma >= 0 && dot >= 0) {
     return roundMoney(Number(comma > dot ? text.replace(/\./g, "").replace(",", ".") : text.replace(/,/g, "")));
   }
-  const decimal = formatter.formatToParts(1.1).find((part) => part.type === "decimal")?.value;
-  if ((decimal !== "," && /^\d{1,3}(,\d{3})+$/.test(text)) || /^\d{1,3}(,\d{3}){2,}$/.test(text)) {
+  const group = formatter.formatToParts(10000).find((part) => part.type === "group")?.value;
+  if (ambiguousStoreCreditInput.test(text) && (comma >= 0 ? group === "," : group === ".")) {
+    return roundMoney(Number(text.replace(/[.,]/, "")));
+  }
+  if (/^\d{1,3}(,\d{3}){2,}$/.test(text)) {
     return roundMoney(Number(text.replace(/,/g, "")));
   }
-  if (decimal === "," && /^\d{1,3}(\.\d{3}){2,}$/.test(text)) {
+  if (/^\d{1,3}(\.\d{3}){2,}$/.test(text)) {
     return roundMoney(Number(text.replace(/\./g, "")));
   }
   return roundMoney(Number(text.replace(",", ".")));
@@ -85,6 +90,9 @@ const copy = {
     remainder: (amount: string) => `Completa el resto, ${amount}, con tarjeta`,
     totalChanged: (amount: string) => `El total que confirmó el estudio es ${amount}. Revisa tu pedido.`,
     validationFailed: "No pudimos validar tu crédito en tienda. Intenta de nuevo.",
+    purchaseUnconfirmed: "No pudimos confirmar tu compra. Revisa tu historial de compras o contacta al estudio antes de intentarlo de nuevo.",
+    chargedNotRegistered: "El cargo a tu tarjeta se realizó, pero la compra no quedó registrada. Contacta al estudio para que complete el registro.",
+    purchaseReference: (reference: string) => `Referencia de compra: ${reference}`,
     pay: (amount: string) => `Pagar ${amount}`,
     confirm: "Confirmar pedido",
     subtotal: "Subtotal",
@@ -108,6 +116,9 @@ const copy = {
     remainder: (amount: string) => `Pay the remaining ${amount} by card`,
     totalChanged: (amount: string) => `The studio confirmed a total of ${amount}. Review your order.`,
     validationFailed: "We couldn’t validate your store credit. Try again.",
+    purchaseUnconfirmed: "We couldn’t confirm your purchase. Check your purchase history or contact the studio before trying again.",
+    chargedNotRegistered: "Your card was charged, but your purchase wasn’t registered. Contact the studio to complete the registration.",
+    purchaseReference: (reference: string) => `Purchase reference: ${reference}`,
     pay: (amount: string) => `Pay ${amount}`,
     confirm: "Confirm order",
     subtotal: "Subtotal",
@@ -131,6 +142,9 @@ const copy = {
     remainder: (amount: string) => `Réglez le solde de ${amount} par carte`,
     totalChanged: (amount: string) => `Le studio a confirmé un total de ${amount}. Vérifiez votre commande.`,
     validationFailed: "Impossible de valider votre crédit boutique. Réessayez.",
+    purchaseUnconfirmed: "Nous n’avons pas pu confirmer votre achat. Consultez votre historique d’achats ou contactez le studio avant de réessayer.",
+    chargedNotRegistered: "Votre carte a été débitée, mais votre achat n’a pas été enregistré. Contactez le studio pour qu’il termine l’enregistrement.",
+    purchaseReference: (reference: string) => `Référence de l’achat : ${reference}`,
     pay: (amount: string) => `Payer ${amount}`,
     confirm: "Confirmer la commande",
     subtotal: "Sous-total",

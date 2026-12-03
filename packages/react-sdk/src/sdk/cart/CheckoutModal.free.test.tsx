@@ -314,6 +314,30 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
     expect(screen.queryByRole("textbox", { name: "Monto a usar" })).toBeNull();
   });
 
+  it.each([
+    ["es-MX", "1,500", "1.500"],
+    ["es-ES", "1.500", "1,500"],
+    ["en-US", "1,500", "1.500"],
+    ["fr-FR", "1\u202f500", "1.500"],
+  ])("interpreta la agrupación de %s y muestra de inmediato los decimales ambiguos", async (locale, grouped, decimal) => {
+    useCartStore.setState({ lines: [{ ...paidLine, price: 2000 }] });
+    renderCheckout(mockClient({
+      getCheckoutConfig: async () => checkoutConfig({
+        currency: { prefix: "€", suffix: "EUR", code: "EUR", locale },
+        canRedeemStoreCredit: true,
+        storeCreditBalance: 1800,
+      }),
+    }), "es");
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Usar mi crédito en tienda" }));
+    const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Monto a usar" });
+    const format = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    fireEvent.change(field, { target: { value: grouped } });
+    expect(screen.getByText("Crédito en tienda").nextElementSibling?.textContent).toBe(`−${format.format(1500)}€`);
+    fireEvent.change(field, { target: { value: decimal } });
+    expect(field.value).toBe(format.format(1.50));
+    expect(screen.getByText("Crédito en tienda").nextElementSibling?.textContent).toBe(`−${format.format(1.50)}€`);
+  });
+
   it("oculta el crédito si no hay moneda de la sede ni de la marca, aunque el catálogo tenga una", async () => {
     useCartStore.setState({ lines: [paidLine] });
     const client = mockClient({

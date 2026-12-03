@@ -703,7 +703,7 @@ export type GafaClient = {
    */
   getReservationRating?(brandSlug: string, reservationId: string | number): Promise<ClassRating | null>;
   submitReservationRating?(payload: SubmitClassRatingPayload): Promise<ClassRating>;
-  listUserPurchases(brandSlug: string): Promise<UserPurchase[]>;
+  listUserPurchases(brandSlug: string, options?: { requireComplete?: boolean }): Promise<UserPurchase[]>;
   cancelReservation(brandSlug: string, reservationId: string | number): Promise<void>;
   cancelWaitlist?(brandSlug: string, waitlistId: string | number): Promise<void>;
   getUserActivityTotals?(): Promise<UserActivityTotals>;

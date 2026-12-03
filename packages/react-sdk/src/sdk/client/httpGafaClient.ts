@@ -1359,8 +1359,11 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
       return acc.sort((a, b) => (a.startsAt || "").localeCompare(b.startsAt || ""));
     },
 
-    async listUserPurchases(brandSlug) {
-      if (!token || !brandSlug) return [];
+    async listUserPurchases(brandSlug, options) {
+      if (!token || !brandSlug) {
+        if (options?.requireComplete) throw new Error("Purchase history is unavailable");
+        return [];
+      }
       const acc: UserPurchase[] = [];
       for (let page = 1; page <= 20; page += 1) {
         const response = await apiGet<PaginatedResponse<RawPurchase>>(`/me/brand/${brandSlug}/purchases`, {
@@ -1400,6 +1403,9 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
           }),
         );
         const meta = laravelPageMeta(response);
+        if (options?.requireComplete && meta && (meta.page !== page || meta.lastPage > 20)) {
+          throw new Error("Purchase history is incomplete");
+        }
         if (!meta || page >= meta.lastPage) break;
       }
       return acc;
