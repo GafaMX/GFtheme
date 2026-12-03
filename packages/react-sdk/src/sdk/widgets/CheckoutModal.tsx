@@ -942,7 +942,7 @@ export function CheckoutModal({
   const total = creditTotalDiffers ? serverCreditTotal.total : expectedTotal;
   const membershipExpectedTotal = splitEnrollment ? roundMoney(membershipBeforeCredit - membershipCredit) : expectedTotal;
   const providerLines = splitEnrollment || usedStoreCredit === 0 ? chargeLines : relevantLines;
-  const paymentCurrency = usedStoreCredit > 0 ? studioCurrency?.code : config?.currency.code;
+  const paymentCurrency = usedStoreCredit > 0 ? studioCurrency?.code : config?.currency?.code;
   const isFreeTotal = relevantLines.length > 0 && total <= 0;
   const envWarning = step === "pay" && !isFreeTotal ? stagingPayWarning() : null;
   const cartCount = relevantLines.reduce((sum, line) => sum + line.amount, 0);
