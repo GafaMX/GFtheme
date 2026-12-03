@@ -80,6 +80,16 @@ describe("theme CSS isolation vs host (Elementor / Hello)", () => {
     expect(themeCss).toContain("outline: 2px solid var(--gafa-color-accent) !important");
   });
 
+  it("en móvil las líneas crecen completas y el carrito abierto scrollea hasta 86dvh", () => {
+    expect(widgetsCss).toMatch(/\.gafa-checkout__cart \{[^}]*overflow-y:\s*auto/);
+    expect(widgetsCss).toMatch(/\.gafa-checkout__cart\[data-open="true"\] \{[^}]*max-height:\s*86dvh/);
+    const lineRules = [...widgetsCss.matchAll(/\.gafa-checkout__lines\s*\{([^}]+)\}/g)];
+    expect(lineRules).toHaveLength(1);
+    expect(lineRules[0][1]).toMatch(/flex:\s*none/);
+    expect(lineRules[0][1]).toMatch(/max-height:\s*none/);
+    expect(lineRules[0][1]).toMatch(/overflow:\s*visible/);
+  });
+
   it("el texto secundario usa --gafa-fg para no heredar el gris oscuro del tema", () => {
     expect(themeCss).toContain("color: var(--gafa-fg, inherit) !important");
     expect(themeCss).toContain("color: var(--gafa-fg, var(--gafa-color-text)) !important");

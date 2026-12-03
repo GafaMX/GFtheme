@@ -1,11 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CheckoutConfig, GafaClient, Meeting } from "../client/types";
 import type { GafaPayIsland, GafaPayWidgetProps } from "../payments/gafaPay";
 import { CheckoutModal, PAYPAL_CLOSE_HOLD_MS } from "../widgets/CheckoutModal";
 import { useCartStore, type CartLine } from "./cartStore";
-import { reservateRetryWait } from "./reservateRetry";
 import { clearToasts } from "../toast/toastStore";
 import { resetToastHostForTests } from "../toast/ToastHost";
 
@@ -145,7 +144,6 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
   beforeEach(() => {
     lastProps = undefined;
     useCartStore.setState({ lines: [cartLine], reservation: null });
-    reservateRetryWait.wait = async () => undefined;
     mocks.loadGafaPay.mockResolvedValue({
       React: { createElement: () => null },
       ReactDOM: { render: () => undefined, unmountComponentAtNode: () => true },
@@ -170,7 +168,6 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
     resetToastHostForTests();
     useCartStore.setState({ lines: [], reservation: null });
     delete window._handleStripePayment;
-    reservateRetryWait.wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     vi.clearAllMocks();
   });
 
@@ -207,12 +204,12 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
     await waitUntilPayReady();
     window._handleStripePayment = async () => { lastProps?.onGafaPayErrAction({ message: "Error al cobrar" }); };
     fireEvent.click(payButton());
-    await waitFor(() => expect(screen.getByText(/error al cobrar/i)).toBeTruthy());
+    await screen.findByRole("button", { name: "Ver historial de compras" });
     expect(screen.queryByText(/gracias por tu compra/i)).toBeNull();
     expect(screen.getByRole("button", { name: "Cerrar", exact: true })).toBeTruthy();
   });
 
-  it("quita discountCode al reintentar reservate después del cobro", async () => {
+  it("conserva el descuento del único POST aunque expire la respuesta", async () => {
     const reservatePurchase = vi.fn().mockRejectedValueOnce(new Error("timeout")).mockResolvedValue({ purchaseId: 88 });
     const client = mockClient({
       getCheckoutConfig: async () => ({ ...checkoutConfig(), discountCodesEnabled: true }),
@@ -227,9 +224,11 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
     await waitFor(() => expect(screen.getByText(/descuento aplicado/i)).toBeTruthy());
     window._handleStripePayment = async () => { lastProps?.onGafaPaySuccessAction({ message: "receipt" }); };
     fireEvent.click(payButton());
-    await waitFor(() => expect(screen.getByText(/orden #88/i)).toBeTruthy());
-    expect(reservatePurchase.mock.calls[0][0].discountCode).toBe("PROMO");
-    expect(reservatePurchase.mock.calls[1][0].discountCode).toBeNull();
+    await screen.findByRole("button", { name: "Ver historial de compras" });
+    expect(reservatePurchase).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      discountCode: "PROMO",
+      paymentData: "receipt",
+    }));
   });
 
   it("en pago el detalle de productos arranca cerrado y se puede abrir", async () => {
@@ -332,7 +331,7 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
     expect(document.body.textContent ?? "").not.toMatch(/runtime de pago/i);
   });
 
-  it("no se queda en Procesando si el handler de Stripe revienta", async () => {
+  it("muestra la revisión de compras si el handler de Stripe falla tras invocarlo", async () => {
     window._handleStripePayment = async () => {
       const onStartPayAction = undefined as unknown as () => void;
       onStartPayAction();
@@ -343,11 +342,8 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
 
     fireEvent.click(payButton());
 
-    await waitFor(() => {
-      expect(screen.getByText(/procesador de pago aún no está listo/i)).toBeTruthy();
-    });
-    expect(screen.queryByRole("button", { name: /procesando/i })).toBeNull();
-    expect(payButton().disabled).toBe(false);
+    await screen.findByRole("button", { name: "Ver historial de compras" });
+    expect(screen.queryByRole("button", { name: /procesando|pagar/i })).toBeNull();
   });
 
   it("no cobra si Buq bloquea el paquete o la membresía", async () => {
@@ -607,22 +603,18 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
     expect(poll).not.toHaveBeenCalled();
   });
 
-  it("si falta reservatePurchase no se queda en Procesando: muestra el error", async () => {
+  it("no cobra si el cliente no puede registrar la compra", async () => {
     const { reservatePurchase: _ignored, ...rest } = mockClient();
     renderPay(rest as GafaClient);
     await waitUntilPayReady();
 
-    window._handleStripePayment = async () => {
-      lastProps?.onGafaPaySuccessAction({ message: { stripeToken: "tok_visa" } });
-    };
-
+    const stripe = vi.fn();
+    window._handleStripePayment = stripe;
     fireEvent.click(payButton());
 
-    await waitFor(() => {
-      expect(screen.getByText(/ya fue cobrada/i)).toBeTruthy();
-    });
+    await screen.findByText(/no pudimos completar la compra/i);
+    expect(stripe).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /procesando/i })).toBeNull();
-    expect(screen.getByRole("button", { name: /registrar compra/i })).toBeTruthy();
   });
 
   it("si reservate trae la reserva, la muestra en el thank you sin poll", async () => {
@@ -661,29 +653,38 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
     expect(poll).not.toHaveBeenCalled();
   });
 
-  it("si Buq falla después del cobro, reintenta /reservate sin volver a Stripe", async () => {
-    const reservatePurchase = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("Server Error"))
-      .mockResolvedValueOnce({ purchaseId: 88 });
-    const client = mockClient({ reservatePurchase });
-    const stripe = vi.fn(async () => {
-      lastProps?.onStartPayAction();
-      lastProps?.onGafaPaySuccessAction({ message: { id: "ch_123" } });
+  it("un timeout al registrar un cobro con crédito abre un historial de solo lectura", async () => {
+    const paymentData = { id: "ch_123" };
+    const reservatePurchase = vi.fn().mockRejectedValueOnce(new Error("timeout")).mockResolvedValue({ purchaseId: 88 });
+    const listUserPurchases = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValue([
+      { id: 88, name: "Compra de prueba", total: 255, status: "Pagada" },
+    ]);
+    const client = mockClient({
+      reservatePurchase,
+      listUserPurchases,
+      getCheckoutConfig: async () => ({
+        ...checkoutConfig(), canRedeemStoreCredit: true, storeCreditBalance: 20,
+      }),
     });
-
+    const stripe = vi.fn(async () => lastProps?.onGafaPaySuccessAction({ message: paymentData }));
     renderPay(client);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Usar mi crédito en tienda" }));
     await waitUntilPayReady();
     window._handleStripePayment = stripe;
-
     fireEvent.click(payButton());
 
-    await waitFor(() => {
-      expect(screen.getByText(/gracias por tu compra/i)).toBeTruthy();
-    });
-    expect(stripe).toHaveBeenCalledTimes(1);
-    expect(reservatePurchase).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole("button", { name: /registrar compra/i })).toBeNull();
+    const viewHistory = await screen.findByRole("button", { name: "Ver historial de compras" });
+    expect(screen.getByText(/ya recibimos tu cobro/)).toBeTruthy();
+    expect(reservatePurchase).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      usedStoreCredit: 20,
+      paymentData,
+    }));
+    fireEvent.click(viewHistory);
+    await screen.findByText("Compra de prueba");
+    expect(screen.getByText(/ya recibimos tu cobro/)).toBeTruthy();
+    expect(stripe).toHaveBeenCalledOnce();
+    expect(reservatePurchase).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: /registrar compra|pagar \$/i })).toBeNull();
   });
 
   it("mientras registra el cargo no deja cerrar y dice Registrando compra", async () => {
@@ -704,11 +705,17 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
       lastProps?.onGafaPaySuccessAction({ message: { id: "ch_123" } });
     };
 
-    fireEvent.click(payButton());
+    const pay = payButton();
+    act(() => {
+      fireEvent.click(pay);
+      fireEvent.click(pay);
+    });
 
     await waitFor(() => {
       expect(screen.getByText(/registrando compra/i)).toBeTruthy();
     });
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: /registrando compra/i }).disabled).toBe(true);
+    expect(reservatePurchase).toHaveBeenCalledOnce();
     expect(screen.queryByRole("button", { name: /cerrar/i })).toBeNull();
     fireEvent.mouseDown(document.querySelector(".gafa-checkout-overlay")!);
     expect(onClose).not.toHaveBeenCalled();
@@ -720,7 +727,7 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
     expect(screen.getByRole("button", { name: "Cerrar", exact: true })).toBeTruthy();
   });
 
-  it("si /reservate falla 3 veces, pide registrar y permite cerrar el overlay", async () => {
+  it("si /reservate falla, mantiene el aviso y permite cerrar el overlay", async () => {
     const onClose = vi.fn();
     const reservatePurchase = vi.fn(async () => {
       throw new Error("Server Error");
@@ -737,12 +744,11 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
 
     fireEvent.click(payButton());
 
-    await waitFor(() => {
-      expect(screen.getByText(/ya fue cobrada/i)).toBeTruthy();
-    });
-    expect(stripe).toHaveBeenCalledTimes(1);
-    expect(reservatePurchase).toHaveBeenCalledTimes(3);
-    expect(screen.getByRole("button", { name: /registrar compra/i })).toBeTruthy();
+    await screen.findByText(/ya recibimos tu cobro/i);
+    expect(stripe).toHaveBeenCalledOnce();
+    expect(reservatePurchase).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Revisar compra" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /registrar compra/i })).toBeNull();
     expect(document.querySelector("[data-charge-hold='true']")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Cerrar", exact: true }));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -819,21 +825,26 @@ describe("CheckoutModal Recurrente", () => {
       expect((pays[0] as HTMLButtonElement).disabled).toBe(false);
     });
 
-    fireEvent.click(pays[0]);
+    const popup = vi.spyOn(window, "open").mockReturnValue({ closed: false } as Window);
+    try {
+      fireEvent.click(pays[0]);
 
-    await waitFor(() => {
-      expect(screen.getByText(/gracias por tu compra/i)).toBeTruthy();
-    });
-    expect(client.initialPurchase).toHaveBeenCalledWith(
-      expect.objectContaining({ checkoutToken: "chk_voltio", paymentTypeId: 9 }),
-    );
-    expect(client.pollInitialPurchaseStatus).toHaveBeenCalled();
-    expect(client.reservatePurchase).not.toHaveBeenCalled();
-    expect(lastProps?.order.currency).toBe("GTQ");
-    expect(lastProps?.termsAndConditions).toBe(true);
+      await waitFor(() => {
+        expect(screen.getByText(/gracias por tu compra/i)).toBeTruthy();
+      });
+      expect(client.initialPurchase).toHaveBeenCalledWith(
+        expect.objectContaining({ checkoutToken: "chk_voltio", paymentTypeId: 9 }),
+      );
+      expect(client.pollInitialPurchaseStatus).toHaveBeenCalled();
+      expect(client.reservatePurchase).not.toHaveBeenCalled();
+      expect(lastProps?.order.currency).toBe("GTQ");
+      expect(lastProps?.termsAndConditions).toBe(true);
+    } finally {
+      popup.mockRestore();
+    }
   });
 
-  it("si se cierra la ventana de pago, el botón vuelve a quedar usable", async () => {
+  it("si se cierra la ventana de Recurrente, revisa el historial sin abrir otra compra", async () => {
     const popup = { closed: false };
     const originalOpen = window.open;
     window.open = () => popup as Window;
@@ -859,10 +870,10 @@ describe("CheckoutModal Recurrente", () => {
 
     popup.closed = true;
 
-    await waitFor(() => {
-      const buttons = screen.getAllByRole("button", { name: /pagar/i });
-      expect(buttons.some((button) => !(button as HTMLButtonElement).disabled)).toBe(true);
-    });
+    await screen.findByRole("button", { name: "Ver historial de compras" });
+    expect(screen.queryByRole("button", { name: /pagar/i })).toBeNull();
+    expect(client.initialPurchase).toHaveBeenCalledOnce();
+    expect(client.reservatePurchase).not.toHaveBeenCalled();
     expect(screen.queryByText(/esperando el pago/i)).toBeNull();
     expect(screen.queryByText(/gracias por tu compra/i)).toBeNull();
 
@@ -1027,14 +1038,15 @@ describe("CheckoutModal PayPal CTA", () => {
     window.open = originalOpen;
   });
 
-  it("si GafaPay no contesta, el hold suelta Pagar sin otro cargo", async () => {
+  it("si GafaPay no contesta, el hold termina en la revisión del historial", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const popup = { closed: false };
     const originalOpen = window.open;
     window.open = () => popup as Window;
 
     try {
-      renderPay(paypalOnlyClient());
+      const client = paypalOnlyClient();
+      renderPay(client);
       const pay = await waitFor(() => screen.getByRole("button", { name: /pagar \$/i }) as HTMLButtonElement);
       await waitFor(() => expect(pay.disabled).toBe(false));
 
@@ -1048,10 +1060,9 @@ describe("CheckoutModal PayPal CTA", () => {
       expect(screen.getByRole("button", { name: /esperando paypal/i })).toBeTruthy();
 
       await vi.advanceTimersByTimeAsync(PAYPAL_CLOSE_HOLD_MS);
-      await waitFor(() => {
-        const button = screen.getByRole("button", { name: /pagar \$/i }) as HTMLButtonElement;
-        expect(button.disabled).toBe(false);
-      });
+      await screen.findByRole("button", { name: "Ver historial de compras" });
+      expect(screen.queryByRole("button", { name: /pagar \$/i })).toBeNull();
+      expect(client.reservatePurchase).not.toHaveBeenCalled();
       expect(screen.queryByText(/gracias por tu compra/i)).toBeNull();
     } finally {
       window.open = originalOpen;

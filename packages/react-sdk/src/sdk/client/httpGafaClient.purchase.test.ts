@@ -430,6 +430,36 @@ describe("previewPurchase", () => {
     clearStoredToken();
   });
 
+  it.each([
+    [12.505, "12.51"],
+    [12.5, "12.50"],
+    [0, null],
+    [-1, null],
+    [undefined, null],
+  ])("envía crédito %s solo si el monto redondeado es positivo", async (usedStoreCredit, serialized) => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      jsonResponse({ purchase: { id: 88, total: "262.49" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const payload = {
+      brandSlug: "fitspin",
+      locationSlug: "polanco",
+      userId: 4412,
+      lines: [{ id: 971, type: "combo" as const, amount: 1 }],
+      paymentTypeId: 3,
+      usedStoreCredit,
+    };
+    await expect(client().previewPurchase?.(payload)).resolves.toEqual({ total: 262.49 });
+    await expect(client().reservatePurchase?.(payload)).resolves.toMatchObject({ purchaseId: 88, total: 262.49 });
+    const [preview, purchase] = fetchMock.mock.calls.map(([, init]) => new URLSearchParams(String(init?.body)));
+    expect(preview.get("test")).toBe("true");
+    expect(preview.get("used_store_credit")).toBe(serialized);
+    expect(purchase.get("used_store_credit")).toBe(serialized);
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("Idempotency-Key")).toBeNull();
+    expect(new Headers(fetchMock.mock.calls[1][1]?.headers).has("Idempotency-Key")).toBe(false);
+    expect(purchase.has("request_reference")).toBe(false);
+  });
+
   it("manda test=true y trata purchase null como éxito (aún no hay cargo)", async () => {
     const fetchMock = vi.fn(async () => jsonResponse({ purchase: null, reservation: null }));
     vi.stubGlobal("fetch", fetchMock);
