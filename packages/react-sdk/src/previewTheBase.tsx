@@ -19,6 +19,7 @@ import { createHttpGafaClient } from "./sdk/client/httpGafaClient";
 import { SAFE_TEST_BLOCKED_MESSAGE, subscribeSafeTestBlocked } from "./sdk/client/safeTestGuard";
 import { configureTokenStorage } from "./sdk/client/tokenStorage";
 import { parseGafaSdkConfig } from "./sdk/config";
+import { safeStorage } from "./sdk/storage/safeStorage";
 import "./sdk/theme/theme.css";
 import "./sdk/widgets/widgets.css";
 import "./demo/demo.css";
@@ -143,20 +144,12 @@ function previewFlag(name: string): boolean {
 }
 
 function readPreviewApiSecret(): string {
-  try {
-    return sessionStorage.getItem(API_SECRET_SESSION_KEY) ?? "";
-  } catch {
-    return "";
-  }
+  return safeStorage.getItem("session", API_SECRET_SESSION_KEY) ?? "";
 }
 
 function writePreviewApiSecret(value: string) {
-  try {
-    if (value) sessionStorage.setItem(API_SECRET_SESSION_KEY, value);
-    else sessionStorage.removeItem(API_SECRET_SESSION_KEY);
-  } catch {
-    /* private mode */
-  }
+  if (value) safeStorage.setItem("session", API_SECRET_SESSION_KEY, value);
+  else safeStorage.removeItem("session", API_SECRET_SESSION_KEY);
 }
 
 function ensurePreviewOptions() {

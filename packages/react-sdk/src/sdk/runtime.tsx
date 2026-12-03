@@ -24,6 +24,7 @@ import { useCartStore } from "./cart/cartStore";
 import { prefetchCheckoutCatalog } from "./cart/checkoutCatalog";
 import { setGafaPayFrontUrl } from "./payments/gafaPay";
 import { ImagesProvider } from "./images/ImagesProvider";
+import { mountBrowserBanner } from "./inAppBrowser/BrowserBanner";
 import { ensureFancySibling } from "./concierge/adapter";
 import {
   ConciergeHost,
@@ -258,6 +259,8 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
   const mounts = new Set<MountedWidget>();
   const mountsByElement = new WeakMap<Element, MountedWidget>();
   const conciergeHosts = new Set<HTMLElement>();
+  let checkedBrowserBanner = false;
+  let unmountBrowserBanner: (() => void) | undefined;
   prefetchCheckoutCatalog(queryClient, client);
   const unsubCartWarm = useCartStore.subscribe(() => {
     prefetchCheckoutCatalog(queryClient, client);
@@ -283,6 +286,11 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
           mounts.delete(mounted);
           mountsByElement.delete(element);
           if (element instanceof HTMLElement) clearSdkRoot(element);
+          if (!mounts.size) {
+            unmountBrowserBanner?.();
+            unmountBrowserBanner = undefined;
+            checkedBrowserBanner = false;
+          }
         }
       };
 
@@ -304,6 +312,10 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
       mounts.add(mounted);
       mountsByElement.set(element, mounted);
       if (element instanceof HTMLElement) markSdkRoot(element);
+      if (!checkedBrowserBanner && element.isConnected) {
+        checkedBrowserBanner = true;
+        unmountBrowserBanner = mountBrowserBanner(element, config);
+      }
       return mounted;
     } catch (error) {
       try {

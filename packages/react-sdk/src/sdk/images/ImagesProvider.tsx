@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore } from "react";
+import { safeStorage } from "../storage/safeStorage";
 import {
   buildThumbnailUrl,
   canBuildThumbnail,
@@ -49,25 +50,18 @@ type TransformSupport = "unknown" | "ok" | "unsupported";
 
 const SESSION_KEY = "gafa-sdk-image-transforms";
 
-let support: TransformSupport = readStoredSupport();
+let support: TransformSupport | undefined;
 const listeners = new Set<() => void>();
 
 function readStoredSupport(): TransformSupport {
-  if (typeof sessionStorage === "undefined") return "unknown";
-  const stored = sessionStorage.getItem(SESSION_KEY);
+  const stored = safeStorage.getItem("session", SESSION_KEY);
   return stored === "ok" || stored === "unsupported" ? stored : "unknown";
 }
 
 function setSupport(next: TransformSupport) {
   if (support === next) return;
   support = next;
-  if (typeof sessionStorage !== "undefined") {
-    try {
-      sessionStorage.setItem(SESSION_KEY, next);
-    } catch {
-      // Modo privado sin storage: el estado igual vive en memoria.
-    }
-  }
+  safeStorage.setItem("session", SESSION_KEY, next);
   listeners.forEach((listener) => listener());
 }
 
@@ -81,7 +75,7 @@ function subscribe(listener: () => void) {
 export function useTransformSupport(): TransformSupport {
   return useSyncExternalStore(
     subscribe,
-    () => support,
+    () => (support ??= readStoredSupport()),
     () => "unknown" as const,
   );
 }
@@ -89,7 +83,7 @@ export function useTransformSupport(): TransformSupport {
 /** Solo para tests: vuelve el detector a cero. */
 export function resetTransformSupport() {
   support = "unknown";
-  if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(SESSION_KEY);
+  safeStorage.removeItem("session", SESSION_KEY);
   listeners.forEach((listener) => listener());
 }
 

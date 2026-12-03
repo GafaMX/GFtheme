@@ -1,4 +1,5 @@
 import CryptoJS from "crypto-js";
+import { safeStorage } from "../storage/safeStorage";
 
 const STORAGE_KEY = "gafafitSDKAutorization";
 // Misma key hardcodeada que usa el SDK legacy (gafa.fit/resources/assets/js/sdk/GafaFitRequests.js).
@@ -40,9 +41,7 @@ export function configureTokenStorage(apiBaseUrl?: string): void {
 }
 
 export function readStoredToken(): string | null {
-  if (typeof localStorage === "undefined") return null;
-
-  const encrypted = localStorage.getItem(activeStorageKey);
+  const encrypted = safeStorage.getItem("local", activeStorageKey);
   if (!encrypted) return null;
 
   try {
@@ -55,17 +54,17 @@ export function readStoredToken(): string | null {
 }
 
 export function writeStoredToken(token: string): void {
-  if (typeof localStorage === "undefined") return;
+  if (typeof window === "undefined") return;
 
   const encrypted = CryptoJS.AES.encrypt(token, ENCRYPTION_KEY).toString();
-  localStorage.setItem(activeStorageKey, encrypted);
+  safeStorage.setItem("local", activeStorageKey, encrypted);
   if (syncLegacy) syncLegacySdkToken(token);
   notifyAuthChanged();
 }
 
 export function clearStoredToken(): void {
-  if (typeof localStorage === "undefined") return;
-  localStorage.removeItem(activeStorageKey);
+  if (typeof window === "undefined") return;
+  safeStorage.removeItem("local", activeStorageKey);
   if (syncLegacy) syncLegacySdkToken(null);
   notifyAuthChanged();
 }
