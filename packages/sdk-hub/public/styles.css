@@ -113,6 +113,8 @@ a { color: var(--accent-text); }
 
 .login-card h1 { font-size: 48px; line-height: 1; }
 .login-card p { color: var(--muted); line-height: 1.5; }
+.login-card .error { color: var(--danger); margin: 12px 0 0; }
+.login-card .btn.wide { margin-top: 12px; }
 
 label { display: block; margin: 22px 0 8px; font-size: 13px; color: var(--muted); }
 input, select {

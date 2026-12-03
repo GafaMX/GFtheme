@@ -369,6 +369,7 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
           crossSell={props.crossSell ?? config.crossSell}
           {...props}
           language={props.language ?? config.language}
+          locale={props.locale ?? props.language ?? config.locale}
           showWeekMeetingNotes={
             props.showWeekMeetingNotes ??
             resolveShowWeekMeetingNotes({
@@ -443,8 +444,9 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
           productId={productId}
           locationId={locationId}
           {...rest}
-          onOpenCheckout={() =>
+          onOpenCheckout={(opener) =>
             sdk.openCheckout({
+              opener,
               brandSlug: rest.brandSlug,
               locationId: locationId != null ? Number(locationId) : undefined,
               preselect,
@@ -468,9 +470,9 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
             account?.close();
             account = sdk.openAccount(accountProps);
           }}
-          onOpenCart={() => {
+          onOpenCart={(opener) => {
             checkout?.close();
-            checkout = sdk.openCheckout(checkoutFromCart());
+            checkout = sdk.openCheckout({ ...checkoutFromCart(), opener });
           }}
         />,
       );
@@ -519,6 +521,8 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
       return handle;
     },
     openCheckout(props = {}) {
+      const focused = document.activeElement;
+      const opener = props.opener ?? (focused instanceof HTMLElement ? focused : undefined);
       const context: CheckoutOpenContext = {
         kind: "checkout",
         brandSlug: props.brandSlug,
@@ -553,6 +557,7 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
         <CheckoutModal
           client={client}
           {...props}
+          opener={opener}
           captcha={props.captcha ?? captcha}
           onClose={close}
           gafaPayFrontUrl={props.gafaPayFrontUrl ?? config.gafaPayFrontUrl}
@@ -689,13 +694,14 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
 
       const stop = bootstrapPurchaseButtons({
         root,
-        onPurchase: (intent) => {
+        onPurchase: (intent, opener) => {
           tracker.track({
             event: "purchase_button.clicked",
             widget: "purchase-button",
             props: { type: intent.type, id: intent.id },
           });
           sdk.openCheckout({
+            opener: opener instanceof HTMLElement ? opener : undefined,
             brandSlug: intent.brandSlug,
             locationSlug: intent.locationSlug,
             locationId: intent.locationId,
@@ -711,7 +717,10 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
             locationId: intent.locationId,
           });
         },
-        onOpenCart: () => sdk.openCheckout(checkoutFromCart()),
+        onOpenCart: (opener) => sdk.openCheckout({
+          ...checkoutFromCart(),
+          opener: opener instanceof HTMLElement ? opener : undefined,
+        }),
         onOpenAccount: () => {
           sdk.openAccount();
         },

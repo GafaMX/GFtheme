@@ -47,7 +47,7 @@ function mockClient(): GafaClient {
   } as unknown as GafaClient;
 }
 
-function renderPay() {
+function renderPay(onClose = () => undefined) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 0 } },
   });
@@ -58,7 +58,7 @@ function renderPay() {
         brandSlug="fitspin-cancun"
         locationSlug="cancun"
         skipCatalog
-        onClose={() => undefined}
+        onClose={onClose}
       />
     </QueryClientProvider>,
   );
@@ -108,5 +108,23 @@ describe("CheckoutModal terms prompt", () => {
       expect(screen.queryByRole("alertdialog", { name: /acepta los términos/i })).toBeNull();
       expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
     });
+  });
+
+  it("Escape cierra primero el diálogo de términos y luego el checkout", async () => {
+    const onClose = vi.fn();
+    useCartStore.setState({ lines: [cartLine], reservation: null });
+    renderPay(onClose);
+
+    const pay = await screen.findByRole("button", { name: /^pagar /i });
+    await screen.findByRole("checkbox");
+    pay.focus();
+    fireEvent.click(pay);
+    fireEvent.keyDown(await screen.findByRole("button", { name: /aceptar y pagar/i }), { key: "Escape" });
+
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(pay);
+    fireEvent.keyDown(pay, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });

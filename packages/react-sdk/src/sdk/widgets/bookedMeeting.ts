@@ -14,7 +14,7 @@ export const bookedCopy = {
     locale: "es-MX",
     booked: "Reservado",
     spot: (value: string) => `Lugar ${value}`,
-    spots: (count: number) => `${count} lugares`,
+    spots: (count: number) => `${count} ${count === 1 ? "lugar" : "lugares"}`,
     cancel: "Cancelar",
     cancelSpot: (label: string) =>
       label.startsWith("Lugar ") ? `Cancelar el lugar ${label.slice("Lugar ".length)}` : `Cancelar ${label}`,
@@ -54,7 +54,7 @@ export const bookedCopy = {
     locale: "en-US",
     booked: "Booked",
     spot: (value: string) => `Spot ${value}`,
-    spots: (count: number) => `${count} spots`,
+    spots: (count: number) => `${count} ${count === 1 ? "spot" : "spots"}`,
     cancel: "Cancel",
     cancelSpot: (label: string) => `Cancel ${label}`,
     manage: "View / cancel",
@@ -93,7 +93,7 @@ export const bookedCopy = {
     locale: "fr-FR",
     booked: "Réservé",
     spot: (value: string) => `Place ${value}`,
-    spots: (count: number) => `${count} places`,
+    spots: (count: number) => `${count} ${count > 1 ? "places" : "place"}`,
     cancel: "Annuler",
     cancelSpot: (label: string) =>
       label.startsWith("Place ") ? `Annuler la place ${label.slice("Place ".length)}` : `Annuler ${label}`,

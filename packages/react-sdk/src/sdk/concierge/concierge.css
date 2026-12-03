@@ -65,12 +65,24 @@
 .gafa-concierge.fixed,
 .gafa-concierge .fixed { position: fixed; }
 
+.gafa-concierge-bar,
+.gafa-concierge-scroll-offset {
+  --gafa-concierge-bar-height: 56px;
+  --gafa-concierge-bottom-margin: 14px;
+  --gafa-concierge-bottom-offset: calc(var(--gafa-concierge-bottom-margin) + env(safe-area-inset-bottom, 0px));
+}
+
+.gafa-concierge-bar.is-webview,
+.gafa-concierge-scroll-offset.is-webview {
+  --gafa-concierge-bottom-margin: 88px;
+}
+
 .gafa-concierge-bar {
   position: fixed;
   z-index: 10040;
   left: 0;
   right: 0;
-  bottom: max(14px, env(safe-area-inset-bottom, 0px));
+  bottom: var(--gafa-concierge-bottom-offset);
   display: flex;
   justify-content: center;
   pointer-events: none;
@@ -79,8 +91,18 @@
 .gafa-concierge-bar.is-webview {
   left: auto;
   right: 1rem;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 88px);
   justify-content: flex-end;
+}
+
+.gafa-concierge-scroll-offset {
+  display: block;
+  min-height: calc(var(--gafa-concierge-bar-height) + var(--gafa-concierge-bottom-offset));
+  flex-shrink: 0;
+  grid-column: 1 / -1;
+}
+
+.gafa-concierge-scroll-offset ~ .gafa-concierge-scroll-offset {
+  display: none;
 }
 
 .gafa-concierge-bar-inner {
@@ -91,7 +113,7 @@
   gap: 2px;
   width: max-content;
   max-width: calc(100vw - 20px);
-  height: 56px;
+  height: var(--gafa-concierge-bar-height);
   padding: 6px;
   overflow: hidden;
   border: 1px solid rgb(17 17 17 / 0.08);
@@ -107,8 +129,7 @@
   --gafa-control-fg: var(--concierge-accent-ink, #111111);
   --gafa-control-radius: 999px;
   --gafa-control-shadow: 0 10px 24px color-mix(in srgb, var(--concierge-accent, #ffd420) 40%, rgb(0 0 0 / 0.18));
-  width: 56px;
-  height: 56px;
+  width: var(--gafa-concierge-bar-height);
   padding: 0;
   justify-content: center;
   background: var(--concierge-accent, #ffd420);
