@@ -22,7 +22,7 @@ Preselect a service with `?service=123` (id) or the v1 query `?filter_service=Pi
 
 If the browser blocks Web Storage, SDK V2 uses memory for the current page so the calendar can still load. Sign-in and preferences kept only in memory reset on reload.
 
-The dismissible notice appears in Instagram or Facebook/Messenger, or if a storage probe fails. The CDN loader applies the same rules and waits about nine seconds for a declared widget to render. On Android the Chrome action preserves the original page URL. On iPhone and iPad the notice explains how to open the page in Safari. Dismissal lasts for the tab session when session storage is available, or for the current page otherwise.
+The dismissible notice appears in Instagram or Facebook/Messenger, or if a storage probe fails. The CDN loader applies the same rules and waits about nine seconds for a declared widget to render. On Android the Chrome action preserves the original page URL. On iPhone and iPad the notice explains how to open the page in Safari. The notice sits above bottom navigation. If your dock has no navigation landmark, mark it with `data-gafa-bottom-dock`. Dismissal lasts for the tab session when session storage is available, for up to 24 hours with the first-party cookie fallback, or for the current page if both are blocked.
 
 Buq and studio apps should inject the following with their SSO credentials. Prefer a document-start UserScript so the notice is suppressed before the first render.
 

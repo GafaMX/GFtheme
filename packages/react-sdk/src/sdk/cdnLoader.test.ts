@@ -68,6 +68,7 @@ describe("gafa-sdk-loader.js", () => {
     document.documentElement.removeAttribute("data-gf-autoscan");
     document.documentElement.removeAttribute("data-gafa-browser-banner-dismissed");
     sessionStorage.removeItem("gafa-sdk:browser-banner-dismissed");
+    document.cookie = "gf_oib_dismissed=; Path=/; Max-Age=0";
     window.history.replaceState(null, "", "/");
     sessionStorage.removeItem("gafa-sdk-cdn-sha");
     sessionStorage.removeItem("gafa-sdk-password-reset-link");
@@ -212,6 +213,7 @@ describe("gafa-sdk-loader.js", () => {
     fireEvent.click(screen.getByRole("button", { name: "Dismiss notice" }));
     expect(screen.queryByRole("region")).toBeNull();
     expect(document.documentElement.hasAttribute("data-gafa-browser-banner-dismissed")).toBe(true);
+    expect(document.cookie).toContain("gf_oib_dismissed=1");
   });
 
   it.each([
@@ -374,6 +376,30 @@ describe("gafa-sdk-loader.js", () => {
     const config = parseSdkConfig({ companyId: 80, analyticsEnabled: false, disableOpenInBrowserBanner: true });
     await act(() => { bootGafaSdk(config, document, window, { useMockClient: true }); });
     expect(screen.queryByRole("region", { name: "Abrir en tu navegador" })).toBeNull();
+  });
+
+  it("honors a first-party dismissal cookie when storage is blocked", () => {
+    document.cookie = "gf_oib_dismissed=1; Path=/; Max-Age=86400; SameSite=Lax";
+    vi.spyOn(window, "localStorage", "get").mockReturnValue(null as unknown as Storage);
+    vi.spyOn(window, "sessionStorage", "get").mockReturnValue(null as unknown as Storage);
+    document.body.innerHTML = mountPoint;
+    const timers = startPendingLoader();
+    expect(timers).not.toHaveBeenCalledWith(expect.any(Function), 9000);
+    vi.advanceTimersByTime(9000);
+    expect(timeoutBanner()).toBeNull();
+  });
+
+  it("reserves space above a fixed bottom navigation for the plain DOM notice", () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(instagram);
+    document.body.innerHTML = mountPoint + '<footer style="position:fixed;bottom:0"><nav></nav></footer>';
+    const dock = document.querySelector("footer")!;
+    vi.spyOn(dock, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({
+      y: window.innerHeight - 56, width: 390, height: 56,
+    }));
+    startPendingLoader();
+    vi.advanceTimersByTime(9000);
+    const banner = timeoutBanner() as HTMLElement;
+    expect(banner.style.getPropertyValue("--gafa-browser-banner-dock-offset")).toBe("56px");
   });
 
   it("honors dismissal from an earlier page in the same session", () => {

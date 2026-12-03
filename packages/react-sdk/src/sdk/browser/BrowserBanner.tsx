@@ -1,37 +1,34 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ExternalLink, X } from "lucide-react";
-import { safeStorage } from "../storage/safeStorage";
 import { ThemeProvider } from "../theme/theme";
 import type { GafaSdkConfig } from "../config";
 import type { SdkLang } from "../widgets/bookedMeeting";
 import { browserBannerCopy } from "./frases";
 import {
-  APP_WEBVIEW_SELECTOR,
   buildChromeIntent,
+  dismissBrowserBanner,
   isBrowserBannerDisabledByApp,
-  shouldShowBrowserBanner,
+  shouldShowOpenInBrowserBanner,
+  wasBrowserBannerDismissed,
 } from "./inAppBrowser";
+import { positionAboveBottomNavigation } from "./browserBannerLayout";
 import "./browserBanner.css";
 
-const DISMISS_KEY = "gafa-sdk:browser-banner-dismissed";
-// Shared with the standalone loader, including when sessionStorage is blocked.
-const DISMISSED_ATTR = "data-gafa-browser-banner-dismissed";
 const HOST_ATTR = "data-gafa-browser-banner-root";
 
-function wasDismissed(): boolean {
-  return document.documentElement.hasAttribute(DISMISSED_ATTR) ||
-    safeStorage.getItem("session", DISMISS_KEY) === "1";
-}
-
 function BrowserBanner({ language }: { language: SdkLang }) {
+  const bannerRef = useRef<HTMLElement>(null);
   const [hidden, setHidden] = useState(false);
-  const visible = !hidden && !isBrowserBannerDisabledByApp() && !wasDismissed();
-  useEffect(() => {
-    if (!visible) return;
-    // A native UserScript can set the flag after the first widget has rendered.
+  const visible = !hidden && !isBrowserBannerDisabledByApp() && !wasBrowserBannerDismissed();
+  useLayoutEffect(() => {
+    const banner = bannerRef.current;
+    if (!banner) return;
+    positionAboveBottomNavigation(banner);
+    // App UserScripts and floating docks can arrive after the first widget renders.
     const interval = window.setInterval(() => {
       if (isBrowserBannerDisabledByApp()) setHidden(true);
+      else positionAboveBottomNavigation(banner);
     }, 250);
     return () => window.clearInterval(interval);
   }, [visible]);
@@ -44,13 +41,13 @@ function BrowserBanner({ language }: { language: SdkLang }) {
     (/Macintosh/i.test(userAgent) && window.navigator.maxTouchPoints > 1);
 
   function dismiss() {
-    safeStorage.setItem("session", DISMISS_KEY, "1");
-    document.documentElement.setAttribute(DISMISSED_ATTR, "");
+    dismissBrowserBanner();
     setHidden(true);
   }
 
   return (
     <section
+      ref={bannerRef}
       className="gafa-browser-banner"
       role="region"
       aria-label={copy.title}
@@ -64,14 +61,14 @@ function BrowserBanner({ language }: { language: SdkLang }) {
     >
       <div className="gafa-browser-banner__content">
         <strong>{copy.title}</strong>
-        <p>{android ? copy.android : ios ? copy.ios : copy.other}</p>
-        {android && (
-          <a className="gafa-browser-banner__chrome" href={buildChromeIntent(window.location)}>
-            {copy.chrome}
-            <ExternalLink size={16} aria-hidden="true" />
-          </a>
-        )}
+        {!android && <p>{ios ? copy.ios : copy.other}</p>}
       </div>
+      {android && (
+        <a className="gafa-browser-banner__chrome" href={buildChromeIntent(window.location)}>
+          {copy.chrome}
+          <ExternalLink size={16} aria-hidden="true" />
+        </a>
+      )}
       <button type="button" className="gafa-browser-banner__dismiss" aria-label={copy.dismiss} onClick={dismiss}>
         <X size={20} aria-hidden="true" />
       </button>
@@ -83,10 +80,8 @@ export function mountBrowserBanner(
   config: Pick<GafaSdkConfig, "language" | "theme" | "disableOpenInBrowserBanner">,
   storageScope: string,
 ): (() => void) | undefined {
-  if (config.disableOpenInBrowserBanner || typeof document === "undefined" || !document.body ||
-    isBrowserBannerDisabledByApp() || document.querySelector(APP_WEBVIEW_SELECTOR) || wasDismissed() ||
-    document.querySelector(`[${HOST_ATTR}]`) ||
-    !shouldShowBrowserBanner(window.navigator.userAgent)) return;
+  if (typeof document === "undefined" || !document.body || document.querySelector(`[${HOST_ATTR}]`) ||
+    !shouldShowOpenInBrowserBanner(window.navigator.userAgent, config.disableOpenInBrowserBanner)) return;
 
   const host = document.createElement("div");
   host.setAttribute(HOST_ATTR, "");
