@@ -13,7 +13,7 @@ export type Brand = {
   /** La API lo expone en el payload publico de marca; el fancy v1 lo usa igual. */
   gafapayClientSecret?: string | null;
   /** Prefijo/código de la marca (Q/GTQ, €/EUR, $/MXN). */
-  currency?: { prefix: string; suffix: string; code: string };
+  currency?: CheckoutCurrency;
 };
 
 export type Location = {
@@ -388,6 +388,7 @@ export type CheckoutCurrency = {
   prefix: string;
   suffix: string;
   code: string;
+  locale?: string;
 };
 
 /**
@@ -405,6 +406,10 @@ export type CheckoutConfig = {
   giftCardsEnabled: boolean;
   discountCodesEnabled: boolean;
   canRedeemStoreCredit: boolean;
+  /** Overrides the card minimum in major units of the studio currency. */
+  minimumCardCharge?: number;
+  /** Saldo del bloque `user` de create-form-template. */
+  storeCreditBalance?: number;
   /** Solo lo que la clase acepta; en checkout sin clase, el catalogo completo. */
   combos: CatalogItem[];
   memberships: CatalogItem[];
@@ -503,6 +508,7 @@ export type InitialPurchasePayload = {
   csrfToken?: string | null;
   discountCode?: string | null;
   giftCode?: string | null;
+  usedStoreCredit?: number;
   /**
    * SOLO para el checkout alojado (Recurrente), donde el token lo emite la
    * pasarela al abrirse. Mandarlo en un cobro normal hace que gafa.fit registre
@@ -528,6 +534,7 @@ export type InitialPurchasePayload = {
 export type InitialPurchaseResult = {
   purchaseId?: number | null;
   checkoutToken?: string | null;
+  total?: number;
   /** Lo que `reservate` devuelve en `reservation[0].id` (compra + clase). */
   reservationId?: number;
   /** Si el servidor metió la clase en waitlist (`reservation[0].is_waitlist`). */
@@ -694,7 +701,7 @@ export type GafaClient = {
    */
   getReservationRating?(brandSlug: string, reservationId: string | number): Promise<ClassRating | null>;
   submitReservationRating?(payload: SubmitClassRatingPayload): Promise<ClassRating>;
-  listUserPurchases(brandSlug: string): Promise<UserPurchase[]>;
+  listUserPurchases(brandSlug: string, options?: { requireComplete?: boolean }): Promise<UserPurchase[]>;
   cancelReservation(brandSlug: string, reservationId: string | number): Promise<void>;
   cancelWaitlist?(brandSlug: string, waitlistId: string | number): Promise<void>;
   getUserActivityTotals?(): Promise<UserActivityTotals>;
@@ -750,7 +757,7 @@ export type GafaClient = {
    * Preflight de `/reservate` con `test=true`, antes de GafaPay.
    * 200 (purchase null) = se puede cobrar. 422 = regla de bloqueo; no hay cargo.
    */
-  previewPurchase?(payload: InitialPurchasePayload): Promise<void>;
+  previewPurchase?(payload: InitialPurchasePayload): Promise<{ total?: number } | void>;
   /** Solo Recurrente / checkout alojado: crea la compra pendiente. */
   initialPurchase?(payload: InitialPurchasePayload): Promise<InitialPurchaseResult>;
   pollInitialPurchaseStatus?(payload: {

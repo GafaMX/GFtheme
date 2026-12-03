@@ -430,6 +430,58 @@ describe("previewPurchase", () => {
     clearStoredToken();
   });
 
+  it.each([
+    [12.505, "12.51"],
+    [12.5, "12.50"],
+    [0, null],
+    [-1, null],
+    [undefined, null],
+  ])("envía crédito %s solo si el monto redondeado es positivo", async (usedStoreCredit, serialized) => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      jsonResponse({ purchase: { id: 88, total: "262.49" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const payload = {
+      brandSlug: "fitspin",
+      locationSlug: "polanco",
+      userId: 4412,
+      lines: [{ id: 971, type: "combo" as const, amount: 1 }],
+      paymentTypeId: 3,
+      usedStoreCredit,
+    };
+    await expect(client().previewPurchase?.(payload)).resolves.toEqual({ total: 262.49 });
+    await expect(client().reservatePurchase?.(payload)).resolves.toMatchObject({ purchaseId: 88, total: 262.49 });
+    const [preview, purchase] = fetchMock.mock.calls.map(([, init]) => new URLSearchParams(String(init?.body)));
+    expect(preview.get("test")).toBe("true");
+    expect(preview.get("used_store_credit")).toBe(serialized);
+    expect(purchase.get("used_store_credit")).toBe(serialized);
+  });
+
+  it("envía el crédito y la GiftCard sin una referencia de soporte en el formulario", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      jsonResponse({ purchase: { id: 88 } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const payload = {
+      brandSlug: "fitspin",
+      locationSlug: "polanco",
+      userId: 4412,
+      lines: [{ id: 971, type: "combo" as const, amount: 1 }],
+      paymentTypeId: 3,
+      usedStoreCredit: 50,
+      giftCode: "K7M2P9QX",
+      requestReference: "local-support-reference",
+    };
+    const httpClient = client();
+    await httpClient.previewPurchase?.(payload);
+    await httpClient.reservatePurchase?.(payload);
+    const [preview, first] = fetchMock.mock.calls.map(([, init]) => new URLSearchParams(String(init?.body)));
+    expect(preview.get("request_reference")).toBeNull();
+    expect(first.get("request_reference")).toBeNull();
+    expect(first.get("giftCode")).toBe(payload.giftCode);
+    expect(first.get("used_store_credit")).toBe("50.00");
+  });
+
   it("manda test=true y trata purchase null como éxito (aún no hay cargo)", async () => {
     const fetchMock = vi.fn(async () => jsonResponse({ purchase: null, reservation: null }));
     vi.stubGlobal("fetch", fetchMock);

@@ -173,6 +173,17 @@ function hostSentry(): HostSentry | undefined {
   return sentry && typeof sentry === "object" ? sentry : undefined;
 }
 
+export function captureHostSentryError(error: Error, extra: Record<string, unknown>): boolean {
+  const sentry = hostSentry();
+  if (typeof sentry?.captureException !== "function") return false;
+  try {
+    sentry.captureException(error, { extra });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function logFailedApiCall(entry: FailedApiLog): void {
   const payload = {
     method: entry.method,
@@ -181,13 +192,7 @@ export function logFailedApiCall(entry: FailedApiLog): void {
     body: responseBodyExcerpt(entry.bodyExcerpt),
   };
   console.error("[gafa-sdk] API error", payload);
-  const sentry = hostSentry();
-  if (typeof sentry?.captureException !== "function") return;
-  try {
-    const error = new Error(`${payload.method} ${payload.url} → ${payload.status}`);
-    error.name = "GafaSdkApiError";
-    sentry.captureException(error, { extra: payload });
-  } catch {
-    // Sentry del host es opcional
-  }
+  const error = new Error(`${payload.method} ${payload.url} → ${payload.status}`);
+  error.name = "GafaSdkApiError";
+  captureHostSentryError(error, payload);
 }

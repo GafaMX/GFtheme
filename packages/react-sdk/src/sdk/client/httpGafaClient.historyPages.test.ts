@@ -73,3 +73,23 @@ describe("listUserReservations: historial paginado", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("listUserPurchases para verificar un reintento con crédito", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearStoredToken();
+  });
+
+  it("sin sesión no presenta un historial vacío como verificado", async () => {
+    clearStoredToken();
+    const client = createHttpGafaClient({ apiBaseUrl: "https://buq.partners", companyId: 80 });
+    await expect(client.listUserPurchases("fitspin", { requireComplete: true })).rejects.toThrow("unavailable");
+  });
+
+  it("rechaza un historial que supera el límite de paginación", async () => {
+    writeStoredToken("token-de-prueba");
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ data: [], current_page: 1, last_page: 21 })));
+    const client = createHttpGafaClient({ apiBaseUrl: "https://buq.partners", companyId: 80 });
+    await expect(client.listUserPurchases("fitspin", { requireComplete: true })).rejects.toThrow("incomplete");
+  });
+});

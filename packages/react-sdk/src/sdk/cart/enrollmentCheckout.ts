@@ -8,9 +8,7 @@ import {
   type EnrollmentChargeFailedNotice,
   type MembershipEnrollmentConfig,
 } from "./membershipEnrollment";
-import { retryReservate } from "./reservateRetry";
-
-export const ENROLLMENT_CHARGE_ATTEMPTS = 2;
+import { isUncertainPaymentError } from "../payments/checkoutErrorMessage";
 
 export type EnrollmentReservatePayload = {
   lines: CartLine[];
@@ -18,6 +16,7 @@ export type EnrollmentReservatePayload = {
   recurring: boolean;
   subscriptionId: string | number | null;
   discountCode: string | null;
+  usedStoreCredit?: number;
   subscribe: boolean;
   setPayment: boolean;
 };
@@ -28,6 +27,8 @@ export type SplitEnrollmentResult = {
   enrollmentAttempted: boolean;
   membershipPayment: GafaPaySuccess;
   enrollmentPayment?: GafaPaySuccess;
+  membershipTotal?: number;
+  enrollmentTotal?: number;
   warning?: string;
   log?: string;
   notice?: EnrollmentChargeFailedNotice;
@@ -40,10 +41,11 @@ export async function runSplitEnrollmentCheckout(input: {
   reservate: (payload: EnrollmentReservatePayload) => Promise<unknown>;
   chargeEnrollment: () => Promise<GafaPaySuccess>;
   discountCode?: string | null;
+  membershipStoreCredit?: number;
+  enrollmentStoreCredit?: number;
   saveCard?: boolean;
   autoRenew?: boolean;
   language?: string;
-  wait?: (ms: number) => Promise<void>;
   logContext?: {
     companyId?: number;
     userId?: number;
@@ -57,17 +59,19 @@ export async function runSplitEnrollmentCheckout(input: {
   const enrollmentLines = input.lines.filter((line) => isEnrollmentLine(line, input.config));
   const enrollmentLine = enrollmentLines[0];
 
-  await retryReservate((attempt) =>
-    input.reservate({
-      lines: membershipLines,
-      paymentData: input.membershipPayment.message,
-      recurring: Boolean(input.membershipPayment.recurringPayment),
-      subscriptionId: input.membershipPayment.subscriptionId ?? null,
-      discountCode: attempt === 0 ? input.discountCode ?? null : null,
-      subscribe: input.autoRenew ?? true,
-      setPayment: input.saveCard ?? true,
-    }),
-  );
+  const membershipCredit = input.membershipStoreCredit ?? 0;
+  const enrollmentCredit = input.enrollmentStoreCredit ?? 0;
+  const membershipResult = await input.reservate({
+    lines: membershipLines,
+    paymentData: input.membershipPayment.message,
+    recurring: Boolean(input.membershipPayment.recurringPayment),
+    subscriptionId: input.membershipPayment.subscriptionId ?? null,
+    discountCode: input.discountCode ?? null,
+    ...(membershipCredit > 0 ? { usedStoreCredit: membershipCredit } : {}),
+    subscribe: input.autoRenew ?? true,
+    setPayment: input.saveCard ?? true,
+  });
+  const membershipTotal = typeof membershipResult === "number" ? membershipResult : undefined;
 
   if (!enrollmentLine || enrollmentLine.price * enrollmentLine.amount <= 0) {
     return {
@@ -75,55 +79,54 @@ export async function runSplitEnrollmentCheckout(input: {
       enrollmentOk: true,
       enrollmentAttempted: false,
       membershipPayment: input.membershipPayment,
+      membershipTotal,
     };
   }
 
-  const wait = input.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  let lastError: unknown;
-  for (let attempt = 0; attempt < ENROLLMENT_CHARGE_ATTEMPTS; attempt += 1) {
-    try {
-      const enrollmentPayment = await input.chargeEnrollment();
-      await retryReservate(() =>
-        input.reservate({
-          lines: [enrollmentLine],
-          paymentData: enrollmentPayment.message,
-          recurring: false,
-          subscriptionId: null,
-          discountCode: null,
-          subscribe: false,
-          setPayment: false,
-        }),
-      );
-      return {
-        membershipOk: true,
-        enrollmentOk: true,
-        enrollmentAttempted: true,
-        membershipPayment: input.membershipPayment,
-        enrollmentPayment,
-      };
-    } catch (error) {
-      lastError = error;
-      if (attempt + 1 < ENROLLMENT_CHARGE_ATTEMPTS) await wait(400);
-    }
+  const covered = enrollmentCredit >= enrollmentLine.price * enrollmentLine.amount;
+  let enrollmentPayment: GafaPaySuccess | undefined;
+  try {
+    enrollmentPayment = covered ? undefined : await input.chargeEnrollment();
+  } catch (error) {
+    if (isUncertainPaymentError(error)) throw error;
+    const notice = buildEnrollmentChargeFailedNotice({
+      ...input.logContext,
+      membershipName: input.logContext?.membershipName ?? membershipLines[0]?.name,
+      membershipId: input.logContext?.membershipId ?? membershipLines[0]?.id,
+      comboId: input.config.comboId,
+      enrollmentAmount: enrollmentLine.price * enrollmentLine.amount,
+      enrollmentAmountLabel: enrollmentLine.priceLabel,
+      error,
+      label: enrollmentLabel(input.config, input.language),
+    });
+    return {
+      membershipOk: true,
+      enrollmentOk: false,
+      enrollmentAttempted: true,
+      membershipPayment: input.membershipPayment,
+      membershipTotal,
+      warning: notice.message,
+      log: notice.log,
+      notice,
+    };
   }
-
-  const notice = buildEnrollmentChargeFailedNotice({
-    ...input.logContext,
-    membershipName: input.logContext?.membershipName ?? membershipLines[0]?.name,
-    membershipId: input.logContext?.membershipId ?? membershipLines[0]?.id,
-    comboId: input.config.comboId,
-    enrollmentAmount: enrollmentLine.price * enrollmentLine.amount,
-    enrollmentAmountLabel: enrollmentLine.priceLabel,
-    error: lastError,
-    label: enrollmentLabel(input.config, input.language),
+  const result = await input.reservate({
+    lines: [enrollmentLine],
+    paymentData: enrollmentPayment?.message,
+    recurring: false,
+    subscriptionId: null,
+    discountCode: null,
+    ...(enrollmentCredit > 0 ? { usedStoreCredit: enrollmentCredit } : {}),
+    subscribe: false,
+    setPayment: false,
   });
   return {
     membershipOk: true,
-    enrollmentOk: false,
+    enrollmentOk: true,
     enrollmentAttempted: true,
     membershipPayment: input.membershipPayment,
-    warning: notice.message,
-    log: notice.log,
-    notice,
+    enrollmentPayment,
+    membershipTotal,
+    enrollmentTotal: typeof result === "number" ? result : undefined,
   };
 }

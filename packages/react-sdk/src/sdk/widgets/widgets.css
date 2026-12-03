@@ -6750,9 +6750,7 @@ svg.gafa-acct-qr__image {
   flex-direction: column;
   gap: 1rem;
   min-height: 0;
-  /* La columna NO scrollea completa: lo unico que scrollea es la lista de
-     lineas, para que total y "Ir a pagar" queden siempre a la vista. */
-  overflow: hidden;
+  overflow-y: auto;
   padding: 1.4rem 1.15rem 1.15rem;
 }
 
@@ -6799,7 +6797,10 @@ svg.gafa-acct-qr__image {
   transition: transform 0.18s ease;
 }
 
-/* Todo lo que no es la lista se queda fijo arriba/abajo. */
+.gafa-checkout__cart-toggle span + svg {
+  margin-left: auto;
+}
+
 .gafa-checkout__cart-toggle,
 .gafa-checkout__cart-head,
 .gafa-checkout__reserve-chip,
@@ -7055,15 +7056,13 @@ svg.gafa-acct-qr__image {
 .gafa-checkout__lines {
   align-content: start;
   display: grid;
-  flex: 1 1 auto;
+  flex: none;
   gap: 0;
   list-style: none;
   margin: 0;
-  min-height: 0;
-  overflow-y: auto;
+  max-height: none;
+  overflow: visible;
   padding: 0;
-  /* Aviso visual de que hay mas abajo cuando el carrito es largo. */
-  scrollbar-width: thin;
 }
 
 .gafa-checkout__lines li {
@@ -7228,6 +7227,113 @@ svg.gafa-acct-qr__image {
 .gafa-checkout__extras {
   display: grid;
   gap: 0.7rem;
+}
+
+.gafa-checkout-credit {
+  background: var(--gafa-color-surface);
+  border: 1px solid var(--gafa-color-border);
+  border-radius: var(--gafa-radius-md);
+  color: var(--gafa-color-text);
+  padding: 0.55rem 0.75rem;
+}
+
+.gafa-checkout-credit[data-active="true"] {
+  border-color: color-mix(in srgb, var(--gafa-color-primary) 60%, var(--gafa-color-border));
+}
+
+.gafa-checkout-credit[data-disabled="true"] .gafa-checkout-credit__toggle {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.gafa-check-row.gafa-checkout-credit__toggle {
+  --gafa-type-size: 0.85rem;
+  align-items: center;
+  grid-template-columns: auto 1fr auto;
+  min-height: 44px;
+}
+
+.gafa-checkout-credit__toggle strong {
+  --gafa-type-size: 0.85rem;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.gafa-checkout-credit__body {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.gafa-checkout-credit__label {
+  align-items: center;
+  display: flex;
+  font-size: 0.8rem;
+  font-weight: 650;
+  justify-content: space-between;
+}
+
+.gafa-checkout-credit__label .gafa-checkout-credit__all {
+  --gafa-control-min-height: 44px;
+  min-height: 44px;
+}
+
+.gafa-checkout-credit__all[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.gafa-checkout-credit__field {
+  --gafa-field-bg: var(--gafa-color-input-background, var(--gafa-color-surface));
+  --gafa-field-border: 1px solid var(--gafa-color-input-border, var(--gafa-color-border));
+  --gafa-field-fg: var(--gafa-color-input-text, var(--gafa-color-text));
+  --gafa-field-radius: var(--gafa-radius-md);
+  align-items: center;
+  background: var(--gafa-field-bg);
+  border: var(--gafa-field-border);
+  border-radius: var(--gafa-field-radius);
+  color: var(--gafa-field-fg);
+  display: grid;
+  gap: 0.45rem;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  padding-inline: 0.65rem;
+}
+
+.gafa-checkout-credit__field:focus-within {
+  --gafa-field-border: 1px solid var(--gafa-color-primary);
+}
+
+.gafa-checkout-credit__field input {
+  --gafa-field-bg: transparent;
+  --gafa-field-border: 0 solid transparent;
+  --gafa-field-padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--gafa-field-fg);
+  font: inherit;
+  min-height: 44px;
+  min-width: 0;
+  padding: 0;
+  width: 100%;
+}
+
+.gafa-checkout-credit__field > span {
+  --gafa-type-size: 0.78rem;
+  --gafa-fg: var(--gafa-color-muted-text);
+  font-size: 0.78rem;
+}
+
+.gafa-checkout-credit__body p {
+  --gafa-type-size: 0.78rem;
+  --gafa-type-leading: 1.4;
+  --gafa-fg: var(--gafa-color-muted-text);
+  color: var(--gafa-color-muted-text);
+  font-size: 0.78rem;
+  margin: 0;
+}
+
+.gafa-checkout-credit__body .gafa-checkout-credit__error {
+  --gafa-fg: var(--gafa-color-danger, #dc2626);
+  color: var(--gafa-fg);
 }
 
 .gafa-checkout-promo {
@@ -7495,10 +7601,11 @@ svg.gafa-acct-qr__image {
   font-size: 0.72rem;
   font-style: normal;
   font-weight: 600;
-  margin-left: 0.3rem;
 }
 
 .gafa-checkout__cta {
+  --gafa-control-min-height: 46px;
+  min-height: 46px;
   width: 100%;
 }
 
@@ -7688,6 +7795,14 @@ svg.gafa-acct-qr__image {
  */
 .gafa-checkout-paymount[data-method="paypal"] .gafa-checkout-paymount__island {
   width: 100%;
+}
+
+.gafa-checkout-paymount[data-method="paypal"][data-store-credit="true"] .gafa-checkout-paymount__island {
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  position: absolute;
 }
 
 .gafa-checkout-paymount[data-method="paypal"] .gafapay-elements,
@@ -8121,6 +8236,10 @@ svg.gafa-acct-qr__image {
     padding: 0.85rem 1rem calc(0.95rem + env(safe-area-inset-bottom, 0px));
   }
 
+  .gafa-checkout__cart[data-open="true"] {
+    max-height: 86dvh;
+  }
+
   /* El resumen plegable: catalogo y pago. En desktop sigue en display:none. */
   .gafa-checkout:not([data-step="thanks"]) .gafa-checkout__cart-toggle {
     display: flex;
@@ -8130,12 +8249,6 @@ svg.gafa-acct-qr__image {
      la clase se deja: ahi esta la X para quitarla y comprar sin reservar. */
   .gafa-checkout__cart-head {
     display: none;
-  }
-
-  /* En pago el carrito comparte espacio con promos, terminos y el boton. */
-  .gafa-checkout[data-step="pay"] .gafa-checkout__lines,
-  .gafa-checkout[data-step="auth"] .gafa-checkout__lines {
-    max-height: 22dvh;
   }
 
   .gafa-checkout-paymount[data-method="paypal"] {
@@ -8174,10 +8287,6 @@ svg.gafa-acct-qr__image {
 
   .gafa-checkout__cart[data-open="true"] .gafa-checkout__cart-toggle svg {
     transform: rotate(180deg);
-  }
-
-  .gafa-checkout__lines {
-    max-height: 34dvh;
   }
 
   .gafa-checkout__empty {
@@ -8355,9 +8464,31 @@ svg.gafa-acct-qr__image {
 }
 
 .gafa-checkout-pay-retry .gafa-sdk-button {
+  --gafa-control-min-height: 46px;
   justify-self: start;
-  min-height: 2.5rem;
+  min-height: 46px;
   padding-inline: 1.1rem;
+}
+
+.gafa-checkout-registration {
+  background: var(--gafa-color-surface);
+  border: 1px solid var(--gafa-color-border);
+  border-radius: var(--gafa-radius-md);
+  padding: 1rem;
+}
+
+.gafa-checkout-registration p {
+  margin: 0;
+}
+
+.gafa-checkout-registration__notice {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.gafa-checkout-registration__reference {
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 /* Mientras carga se mantiene montado pero fuera de vista: desmontarlo
