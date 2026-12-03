@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { parseSdkConfig } from "../config";
+import { legacyOptionsToConfig, parseSdkConfig } from "../config";
 import { safeStorage } from "../storage/safeStorage";
 import { mountBrowserBanner } from "./BrowserBanner";
 import { BANNER_DISMISS_ATTR, BANNER_DISMISS_KEY, buildChromeIntent, isInAppBrowser } from "./browserBanner";
@@ -30,17 +30,20 @@ it.each([
   [`${safari} [FBAN/FBIOS;FBAV/485.0.0.39.84;]`, true],
   [`${safari} [FBAV/485.0.0.39.84;]`, true],
   [`${chrome} [FB_IAB/FB4A;]`, true],
-  [webView, true],
+  [webView, false],
   [safari, false],
   [chrome, false],
 ])("detects in-app browsers in %s as %s", (ua, expected) => {
   expect(isInAppBrowser(ua)).toBe(expected);
 });
 
-it("builds a Chrome intent with the current host, path and query", () => {
+it("builds Chrome intents that preserve the scheme, host, path, query and fragment", () => {
   const url = new URL("https://studio.example:8443/reservar/clase?studio=1&tag=hi%23there#schedule");
   expect(buildChromeIntent(url)).toBe(
-    "intent://studio.example:8443/reservar/clase?studio=1&tag=hi%23there#Intent;scheme=https;package=com.android.chrome;end",
+    "intent://studio.example:8443/reservar/clase?studio=1&tag=hi%23there#schedule#Intent;scheme=https;package=com.android.chrome;end",
+  );
+  expect(buildChromeIntent(new URL("http://studio.example/schedule#tomorrow"))).toBe(
+    "intent://studio.example/schedule#tomorrow#Intent;scheme=http;package=com.android.chrome;end",
   );
   expect(buildChromeIntent(new URL("file:///calendar.html"))).toBeNull();
 });
@@ -56,7 +59,8 @@ it.each([
   expect(within(banner).queryByRole("link")).toBeNull();
 });
 
-it("shows the Android action and remembers keyboard dismissal in session storage", () => {
+it("offers Chrome and remembers keyboard dismissal when Android WebView storage is blocked", () => {
+  vi.spyOn(window, "localStorage", "get").mockReturnValue(null as unknown as Storage);
   mount(webView, "en");
   const banner = screen.getByRole("region", { name: "Open in your browser" });
   expect(within(banner).getByRole("link", { name: "Open in Chrome" }).getAttribute("href")).toBe(
@@ -84,8 +88,20 @@ it("remembers click dismissal in memory when session storage is blocked", () => 
   expect(screen.queryByRole("region")).toBeNull();
 });
 
-it.each([safari, chrome])("stays hidden in a regular browser with working storage", (userAgent) => {
+it.each([safari, chrome, webView])("stays hidden with working storage and no social-app UA", (userAgent) => {
   mount(userAgent);
+  expect(unmount).toBeUndefined();
+  expect(screen.queryByRole("region")).toBeNull();
+});
+
+it.each([
+  { TOKENMOVIL: "app-sso" },
+  { disableOpenInBrowserBanner: true },
+])("suppresses the banner for app options %j even in Instagram with blocked storage", (options) => {
+  vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(instagram);
+  vi.spyOn(window, "localStorage", "get").mockReturnValue(null as unknown as Storage);
+  const config = legacyOptionsToConfig({ COMPANY_ID: 1, ...options });
+  act(() => { unmount = mountBrowserBanner(document, config); });
   expect(unmount).toBeUndefined();
   expect(screen.queryByRole("region")).toBeNull();
 });

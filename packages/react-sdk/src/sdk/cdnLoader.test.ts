@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import {
   GAFA_SDK_FALLBACK_BUNDLE,
   GAFA_SDK_GITHUB_TIP,
@@ -10,11 +10,17 @@ import {
   parseEmbedVersion,
   resolveBundleUrl,
 } from "./cdnLoader";
-
+import { bootGafaSdkFromDom } from "./embed";
 import { BANNER_DISMISS_ATTR, BANNER_DISMISS_KEY, buildChromeIntent } from "./inAppBrowser/browserBanner";
 import { browserBannerCopy } from "./inAppBrowser/browserBannerCopy";
+import type { GafaSdk } from "./runtime";
+import { bootstrapableWidgets } from "./widgets/registry";
 
 const LOADER_PATH = resolve(__dirname, "../../../../scripts/gafa-sdk-loader.js");
+const safari = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1";
+const chrome = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/129.0.0.0 Mobile Safari/537.36";
+const webView = chrome.replace("Pixel 8)", "Pixel 8; wv)");
+const instagram = `${safari} Instagram 350.0.0.0`;
 
 describe("cdnLoader", () => {
   it("la URL pública de los sitios no cambia", () => {
@@ -46,12 +52,19 @@ describe("cdnLoader", () => {
 
 describe("gafa-sdk-loader.js", () => {
   const host = window as Window & { __GAFA_SDK_LOADER__?: boolean };
+  let sdk: GafaSdk | undefined;
 
   afterEach(() => {
+    act(() => sdk?.unmountAll());
+    sdk = undefined;
     delete host.__GAFA_SDK_LOADER__;
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    delete window.GafaThemeSDK;
+    delete window.GafaSdk;
+    delete window.GafaSdkReady;
+    delete window.GAFA_SDK_AUTOSCAN;
     document.documentElement.removeAttribute("lang");
     document.documentElement.removeAttribute(BANNER_DISMISS_ATTR);
     window.history.replaceState(null, "", "/");
@@ -146,19 +159,30 @@ describe("gafa-sdk-loader.js", () => {
     eval(readFileSync(LOADER_PATH, "utf8"));
   }
 
+  function calendarPage(options: Record<string, unknown> = {}) {
+    document.body.innerHTML = `
+      <script data-gafa-options type="application/json">
+        ${JSON.stringify({ COMPANY_ID: 1, ANALYTICS: false, ...options })}
+      </script>
+      <div data-gafa-v2="meetings-calendar"></div>
+    `;
+  }
+
+  function bootCalendar() {
+    act(() => {
+      sdk = bootGafaSdkFromDom(document, window, { useMockClient: true });
+    });
+    return sdk!;
+  }
+
   it.each([
     ["es", "", ""],
     ["en", "", "en-US"],
     ["fr", "fr-CA", "en-US"],
   ] as const)("shows the localized %s fallback after nine seconds without the bundle", (language, studio, html) => {
     document.documentElement.lang = html;
-    document.body.innerHTML = `
-      <script data-gafa-options type="application/json">
-        {"language":"${studio}","THEME":{"colors":{"accent":"#102030"}}}
-      </script>
-      <div data-gafa-v2="meetings-calendar"></div>
-    `;
-    startTimeout("Mozilla/5.0 (iPhone) Instagram");
+    calendarPage({ language: studio, THEME: { colors: { accent: "#102030" } } });
+    startTimeout(instagram);
     vi.advanceTimersByTime(8999);
     expect(screen.queryByRole("region")).toBeNull();
     vi.advanceTimersByTime(1);
@@ -175,11 +199,59 @@ describe("gafa-sdk-loader.js", () => {
     expect(sessionStorage.getItem(BANNER_DISMISS_KEY)).toBe("1");
   });
 
-  it("shows the Chrome intent when the SDK exists but has not rendered a widget", async () => {
-    document.body.innerHTML = '<div data-gafa-sdk-root="1" data-gf-theme="meetings-calendar"></div>';
+
+  it.each([safari, chrome, webView])("keeps the notice hidden on a slow mount with working storage and UA %s", (ua) => {
+    calendarPage({ TOKENMOVIL: null });
+    startTimeout(ua);
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(9000);
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it.each([
+    `${safari} [FBAN/FBIOS;]`,
+    `${safari} [FBAV/485.0.0.39.84;]`,
+    `${webView} [FB_IAB/FB4A;]`,
+  ])("shows a timeout notice in Facebook or Messenger (%s)", (ua) => {
+    calendarPage();
+    startTimeout(ua);
+    vi.advanceTimersByTime(9000);
+    expect(screen.getByRole("region", { name: "Abrir en tu navegador" })).toBeDefined();
+  });
+
+  it.each(["missing", "empty", "legacy-only", "unsupported"] as const)("does not arm the timer on a %s widget page", (kind) => {
+    document.body.innerHTML = {
+      missing: "",
+      empty: '<div data-gafa-v2></div>',
+      "legacy-only": '<div data-gf-theme="fancy" data-gafa-v2="meetings-calendar"></div>',
+      unsupported: '<div data-gf-theme="cross-sell"></div>',
+    }[kind];
+    startTimeout(instagram);
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(9000);
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it.each(bootstrapableWidgets().filter(({ shortcode }) => shortcode !== "fancy").map(({ shortcode }) => shortcode))(
+    "arms the timer on the registered %s shortcode once the document is ready",
+    (shortcode) => {
+      vi.spyOn(document, "readyState", "get").mockReturnValue("loading");
+      startTimeout(instagram);
+      expect(vi.getTimerCount()).toBe(0);
+      document.body.innerHTML = `<div data-gf-theme="${shortcode}"></div>`;
+      document.dispatchEvent(new Event("DOMContentLoaded"));
+      expect(vi.getTimerCount()).toBe(1);
+    },
+  );
+
+  it("shows the Chrome intent before a late mount and removes it when the real calendar commits", async () => {
+    calendarPage({ language: "en" });
     window.history.replaceState(null, "", "/reservar?studio=1#horario");
-    vi.stubGlobal("GafaThemeSDK", { mount: vi.fn(), config: { language: "en" } });
-    startTimeout("Mozilla/5.0 (Linux; Android 14; Pixel 8; wv)");
+    window.GAFA_SDK_AUTOSCAN = false;
+    const calendarSdk = bootCalendar();
+    expect(window.GafaThemeSDK).toBe(calendarSdk);
+    expect(document.querySelector('[data-gafa-sdk-root="1"]')).toBeNull();
+    startTimeout(`${webView} [FB_IAB/FB4A;]`);
 
     vi.advanceTimersByTime(9000);
     const banner = screen.getByRole("region", { name: "Open in your browser" });
@@ -187,27 +259,59 @@ describe("gafa-sdk-loader.js", () => {
       buildChromeIntent(window.location),
     );
 
-    document.querySelector('[data-gafa-sdk-root="1"]')!.innerHTML = '<div class="gafa-sdk"></div>';
-    await Promise.resolve();
-    expect(screen.queryByRole("region")).toBeNull();
+    act(() => calendarSdk.mount());
+    expect(document.querySelector('[data-gafa-sdk-root="1"] > .gafa-sdk .gafa-calendar-toolbar')).not.toBeNull();
+    await Promise.resolve(); // MutationObserver handles a successful late commit.
+    expect(document.querySelector('[data-gafa-browser-banner="loader"]')).toBeNull();
   });
 
-  it("skips the timeout notice when the SDK already rendered a widget", () => {
-    document.body.innerHTML = '<div data-gafa-sdk-root="1"><div class="gafa-sdk"></div></div>';
-    vi.stubGlobal("GafaThemeSDK", { mount: vi.fn() });
-    startTimeout("Mozilla/5.0 Safari/605.1.15");
+  it("does not arm a timer when the real SDK already rendered the calendar", () => {
+    calendarPage();
+    bootCalendar();
+    expect(document.querySelector('[data-gafa-sdk-root="1"] > .gafa-sdk .gafa-calendar-toolbar')).not.toBeNull();
+
+    startTimeout(instagram);
+    expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(9000);
     expect(screen.queryByRole("region")).toBeNull();
   });
 
-  it("allows the timeout notice to be dismissed when session storage throws", () => {
+  it("shows the notice in a generic WebView with null storage", () => {
+    calendarPage();
+    vi.spyOn(window, "localStorage", "get").mockReturnValue(null as unknown as Storage);
+    startTimeout(webView);
+    vi.advanceTimersByTime(9000);
+    expect(screen.getByRole("link", { name: "Abrir en Chrome" })).toBeDefined();
+  });
+
+  it("shows the notice in regular Safari with blocked storage and allows dismissal", () => {
+    calendarPage();
     vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => {
       throw new DOMException("The operation is insecure", "SecurityError");
     });
-    startTimeout("Mozilla/5.0 (iPhone) Instagram");
+    startTimeout(safari);
     vi.advanceTimersByTime(9000);
     fireEvent.click(screen.getByRole("button", { name: "Cerrar aviso" }));
     expect(screen.queryByRole("region")).toBeNull();
     expect(document.documentElement.hasAttribute(BANNER_DISMISS_ATTR)).toBe(true);
+  });
+
+  it.each([
+    { TOKENMOVIL: "app-sso" },
+    { disableOpenInBrowserBanner: true },
+  ])("keeps the timeout notice hidden for app options %j before the SDK arrives", (options) => {
+    calendarPage(options);
+    vi.spyOn(window, "sessionStorage", "get").mockReturnValue(null as unknown as Storage);
+    startTimeout(instagram);
+    vi.advanceTimersByTime(9000);
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("honors app SSO from the initialized SDK config before a widget renders", () => {
+    calendarPage();
+    vi.stubGlobal("GafaThemeSDK", { mount: vi.fn(), config: { tokenMovil: "app-sso" } });
+    startTimeout(instagram);
+    vi.advanceTimersByTime(9000);
+    expect(screen.queryByRole("region")).toBeNull();
   });
 });

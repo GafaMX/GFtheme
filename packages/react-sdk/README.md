@@ -22,7 +22,9 @@ Preselect a service with `?service=123` (id) or the v1 query `?filter_service=Pi
 
 If an in-app browser or WebView blocks browser storage, the calendar and SDK can still load. The SDK keeps tokens, preferences, and other SDK state in memory for the current page. Reloading the page can require signing in again.
 
-A dismissible notice in the studio’s configured language offers to open the page in Chrome on Android and explains how to open it in Safari on iPhone or iPad. The CDN loader can also show the notice if the SDK fails to mount within nine seconds. Dismissal lasts for the browser session when session storage works, or for the current page when it is blocked.
+The dismissible notice appears in Instagram or Facebook/Messenger, or when the browser storage check fails. It uses the studio’s configured language, offers to open the page in Chrome on Android, and explains how to open it in Safari on iPhone or iPad. On pages with SDK widget containers, the CDN loader uses the same eligibility rules if no widget has mounted after nine seconds. Dismissal lasts for the browser session when session storage works, or for the current page when it is blocked.
+
+App SSO pages with a non-empty `TOKENMOVIL` (`tokenMovil` in `createGafaSdk`) suppress the notice. If buq-app or a studio app embeds a page without `TOKENMOVIL`, set `"disableOpenInBrowserBanner": true` in its `data-gafa-options` or `data-gf-options` JSON so the loader can honor the opt-out before the bundle arrives. Programmatic hosts can pass `disableOpenInBrowserBanner: true` to `createGafaSdk`.
 
 ## Programmatic usage
 

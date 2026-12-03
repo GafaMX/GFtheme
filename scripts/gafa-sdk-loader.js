@@ -58,27 +58,71 @@
     }
   }
 
+  // Match the renderable shortcodes in widgets/registry.ts. The legacy fancy
+  // container is only a checkout host and does not render on page load.
+  var WIDGET_SHORTCODES = [
+    "meetings-calendar", "combo-list", "membership-list", "staff-list", "service-list",
+    "login", "register", "password-recovery", "login-register", "login-register-pages",
+    "profile-info", "purchase-button", "concierge",
+  ];
+
+  function hasSdkMountPoint() {
+    var elements = document.querySelectorAll("[data-gf-theme], [data-gafa-v2]");
+    return Array.prototype.some.call(elements, function (element) {
+      var shortcode = element.getAttribute("data-gf-theme") || element.getAttribute("data-gafa-v2");
+      return WIDGET_SHORTCODES.indexOf(shortcode) !== -1;
+    });
+  }
+
+  // Keep these checks in sync with browserBanner.ts and storage/safeStorage.ts.
+  function isInAppBrowser(ua) {
+    return /\b(?:Instagram|FBAN|FBAV|FB_IAB)\b/i.test(ua);
+  }
+
+  function canUseStorage(kind) {
+    try {
+      var storage = window[kind];
+      if (!storage) return false;
+      var key = "gafa-sdk:storage-probe:" + Math.random().toString(36).slice(2);
+      storage.setItem(key, "1");
+      try {
+        if (storage.getItem(key) !== "1") return false;
+      } finally {
+        storage.removeItem(key);
+      }
+      return storage.getItem(key) == null;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function sdkHasMounted() {
+    // runtime.tsx marks the container before React commits. ThemeProvider
+    // renders the .gafa-sdk wrapper directly inside it when React commits.
     return window.GafaThemeSDK && typeof window.GafaThemeSDK.mount === "function" &&
       document.querySelector('[data-gafa-sdk-root="1"] > .gafa-sdk');
   }
 
   function showTimeoutBanner() {
-    if (!document.body || sdkHasMounted()) return;
+    if (!document.body || !hasSdkMountPoint() || sdkHasMounted()) return;
     var sdk = window.GafaThemeSDK;
+    var config = sdk && sdk.config;
+    var options = readHostOptions();
+    if (
+      options.disableOpenInBrowserBanner === true ||
+      (typeof options.TOKENMOVIL === "string" && options.TOKENMOVIL.trim()) ||
+      (config && (config.disableOpenInBrowserBanner === true ||
+        (typeof config.tokenMovil === "string" && config.tokenMovil.trim())))
+    ) return;
     var html = document.documentElement;
-    // Some hosts install the loader on pages with no widgets to mount.
-    if (sdk && typeof sdk.mount === "function" && !document.querySelector(
-      '[data-gf-theme]:not([data-gf-theme="fancy"]), [data-gafa-v2]:not([data-gafa-v2="fancy"])'
-    )) return;
+    var ua = window.navigator.userAgent;
+    if (!isInAppBrowser(ua) && canUseStorage("localStorage") && canUseStorage("sessionStorage")) return;
     if (html.hasAttribute(BANNER_DISMISS_ATTR) || document.querySelector('[data-gafa-browser-banner="sdk"] .gafa-browser-banner')) return;
     try {
       if (window.sessionStorage.getItem(BANNER_DISMISS_KEY) === "1") return;
     } catch (e) {}
 
     // The bundle (and its translations and styles) may never have loaded.
-    var options = readHostOptions();
-    var config = sdk && sdk.config;
     var language = String((config && config.language) || options.language || html.lang).trim().toLowerCase().slice(0, 2);
     if (language !== "en" && language !== "fr") language = "es";
     // Keep in sync with browserBannerCopy.ts.
@@ -138,15 +182,14 @@
     title.textContent = copy.title;
     title.style.fontSize = "16px";
     content.appendChild(title);
-    var ua = window.navigator.userAgent;
     var location = window.location;
     var isIOS = /\b(?:iPhone|iPad|iPod)\b/i.test(ua) ||
       (/\bMacintosh\b/i.test(ua) && window.navigator.maxTouchPoints > 1);
     var android = /\bAndroid\b/i.test(ua) && /^https?:$/.test(location.protocol) && location.host;
     if (android) {
       var action = document.createElement("a");
-      action.href = "intent://" + location.host + location.pathname + location.search +
-        "#Intent;scheme=https;package=com.android.chrome;end";
+      action.href = "intent://" + location.host + location.pathname + location.search + location.hash +
+        "#Intent;scheme=" + location.protocol.slice(0, -1) + ";package=com.android.chrome;end";
       action.textContent = copy.android;
       action.style.cssText = "display:flex;width:fit-content;align-items:center;min-height:44px;min-width:44px;" +
         "padding:0 12px;margin-top:8px;color:inherit;border:1px solid currentColor;border-radius:8px;font-weight:600";
@@ -189,13 +232,15 @@
     observer.observe(html, { childList: true, subtree: true, attributes: true, attributeFilter: [BANNER_DISMISS_ATTR] });
   }
 
-  window.setTimeout(function () {
-    if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", showTimeoutBanner, { once: true });
-    } else {
-      showTimeoutBanner();
-    }
-  }, 9000);
+  function armTimeoutBanner() {
+    if (hasSdkMountPoint() && !sdkHasMounted()) window.setTimeout(showTimeoutBanner, 9000);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", armTimeoutBanner, { once: true });
+  } else {
+    armTimeoutBanner();
+  }
 
   function insert(src, onerror) {
     if (!document) {

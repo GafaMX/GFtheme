@@ -55,6 +55,7 @@ function BrowserBanner({ doc, language }: { doc: Document; language: GafaSdkConf
 }
 
 export function mountBrowserBanner(doc: Document, config: GafaSdkConfig): (() => void) | undefined {
+  if (config.disableOpenInBrowserBanner || config.tokenMovil?.trim()) return;
   if (!doc.body || !doc.defaultView || wasDismissed(doc)) return;
   if (doc.querySelector('[data-gafa-browser-banner="sdk"]')) return;
   if (
