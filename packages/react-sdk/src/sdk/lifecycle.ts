@@ -5,6 +5,8 @@
  */
 
 export const SDK_ROOT_ATTR = "data-gafa-sdk-root";
+// The standalone loader waits for the React commit, after the root is registered.
+export const SDK_RENDERED_ATTR = "data-gafa-sdk-rendered";
 export const SDK_EXPLICIT_ATTR = "data-gafa-sdk-explicit";
 
 export type SdkMountOptions = {

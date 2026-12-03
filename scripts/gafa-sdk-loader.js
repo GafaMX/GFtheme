@@ -50,32 +50,111 @@
   var dismissedAttr = "data-gafa-browser-banner-dismissed";
   var dismissKey = "gafa-sdk:browser-banner-dismissed";
 
-  function sdkMounted() {
-    if (!window.GafaThemeSDK || typeof window.GafaThemeSDK.mount !== "function") return false;
-    var autoscan = document.documentElement.getAttribute("data-gf-autoscan") ||
-      (document.body && document.body.getAttribute("data-gf-autoscan"));
-    if (window.GAFA_SDK_AUTOSCAN === false || autoscan === "off" || autoscan === "false") return true;
-    var calendar = '[data-gf-theme="meetings-calendar"], [data-gafa-v2="meetings-calendar"]';
-    if (!document.querySelector(calendar)) return true;
-    return Boolean(document.querySelector(
-      '[data-gf-theme="meetings-calendar"][data-gafa-sdk-root="1"],' +
-      '[data-gafa-v2="meetings-calendar"][data-gafa-sdk-root="1"]',
-    ));
+  // Declarative shortcodes that render UI. Fancy and delegated buy links have no React root.
+  var renderingShortcodes = [
+    "meetings-calendar", "combo-list", "membership-list", "staff-list", "service-list",
+    "login", "register", "password-recovery", "login-register", "login-register-pages",
+    "profile-info", "purchase-button", "concierge",
+  ];
+  var renderedAttr = "data-gafa-sdk-rendered";
+  var mountPoints = [];
+  var mountTimer;
+  var mountObserver;
+  var appFlagTimer;
+
+  function collectMountPoints() {
+    return Array.prototype.filter.call(
+      document.querySelectorAll("[data-gf-theme], [data-gafa-v2]"),
+      function (node) {
+        var name = node.getAttribute("data-gf-theme") || node.getAttribute("data-gafa-v2");
+        if (name === "purchase-button" && !node.hasAttribute(renderedAttr)) {
+          // A blank purchase-button mounts a widget; authored content is handled by delegation.
+          return !node.querySelector("button, a") && !node.textContent.trim();
+        }
+        return renderingShortcodes.indexOf(name) !== -1;
+      },
+    );
   }
 
-  var mountTimer = window.setTimeout(showTimeoutBanner, 9000);
-  window.addEventListener("buq:sdk:ready", clearTimeoutBanner);
-  window.addEventListener("buq:sdk:mounted", clearTimeoutBanner);
+  function hasRenderedWidget() {
+    return mountPoints.some(function (node) {
+      if (!node.isConnected) return false;
+      if (node.getAttribute(renderedAttr) === "1") return true;
+      // A cached older bundle still renders ThemeProvider directly inside its registered root.
+      return node.getAttribute("data-gafa-sdk-root") === "1" &&
+        node.firstElementChild && node.firstElementChild.matches(".gafa-sdk[data-color-scheme]");
+    });
+  }
+
+  function bundleConfig() {
+    return (window.GafaThemeSDK && window.GafaThemeSDK.config) || {};
+  }
+
+  function bannerDisabled() {
+    return window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ === true ||
+      bundleConfig().disableOpenInBrowserBanner === true ||
+      readBannerOptions().disableOpenInBrowserBanner === true ||
+      Boolean(document.querySelector('[data-gafa-webview="true"], [data-gf-webview="true"]'));
+  }
+
+  // Same write/read/remove probe as the SDK. Keep native property access inside the try.
+  function storageAvailable(property) {
+    try {
+      var storage = window[property];
+      if (!storage) return false;
+      var key = "gafa-sdk:storage-probe:" + Math.random().toString(36).slice(2);
+      storage.setItem(key, "1");
+      try {
+        if (storage.getItem(key) !== "1") return false;
+      } finally {
+        storage.removeItem(key);
+      }
+      return storage.getItem(key) == null;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function bannerEligible() {
+    return !bannerDisabled() && (
+      /Instagram|FBAN|FBAV|FB_IAB/i.test(window.navigator.userAgent) ||
+      !storageAvailable("localStorage") || !storageAvailable("sessionStorage")
+    );
+  }
+
+  function startWatchingMount() {
+    var autoscan = document.documentElement.getAttribute("data-gf-autoscan");
+    if (autoscan === null && document.body) autoscan = document.body.getAttribute("data-gf-autoscan");
+    if (window.GAFA_SDK_AUTOSCAN === false || autoscan === "off" || autoscan === "false") return;
+
+    mountPoints = collectMountPoints();
+    if (!mountPoints.length || hasRenderedWidget() || !bannerEligible()) return;
+    mountTimer = window.setTimeout(showTimeoutBanner, 9000);
+    if (typeof MutationObserver === "function") {
+      mountObserver = new MutationObserver(clearTimeoutBanner);
+      mountPoints.forEach(function (node) {
+        mountObserver.observe(node, { attributeFilter: [renderedAttr], childList: true });
+      });
+    }
+    window.addEventListener("buq:sdk:ready", clearTimeoutBanner);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", startWatchingMount, { once: true });
+  } else {
+    startWatchingMount();
+  }
 
   function stopWatchingMount() {
     window.clearTimeout(mountTimer);
+    window.clearInterval(appFlagTimer);
+    if (mountObserver) mountObserver.disconnect();
     window.removeEventListener("buq:sdk:ready", clearTimeoutBanner);
-    window.removeEventListener("buq:sdk:mounted", clearTimeoutBanner);
     if (banner) banner.remove();
   }
 
   function clearTimeoutBanner() {
-    if (sdkMounted()) stopWatchingMount();
+    if (hasRenderedWidget() || bannerDisabled()) stopWatchingMount();
   }
 
   function readBannerOptions() {
@@ -93,7 +172,8 @@
   }
 
   function showTimeoutBanner() {
-    if (sdkMounted() || document.querySelector("[data-gafa-browser-banner-root]") ||
+    if (!mountPoints.some(function (node) { return node.isConnected; }) ||
+      hasRenderedWidget() || !bannerEligible() || document.querySelector("[data-gafa-browser-banner-root]") ||
       document.documentElement.hasAttribute(dismissedAttr)) {
       stopWatchingMount();
       return;
@@ -106,8 +186,8 @@
     } catch (e) {}
 
     var options = readBannerOptions();
-    var sdkConfig = window.GafaThemeSDK && window.GafaThemeSDK.config;
-    var language = supportedLanguage(sdkConfig && sdkConfig.language) ||
+    var sdkConfig = bundleConfig();
+    var language = supportedLanguage(sdkConfig.language) ||
       supportedLanguage(options.language) || supportedLanguage(document.documentElement.lang) || "es";
     // Mirrors the SDK's browser/frases.ts. This loader runs without the bundle.
     var copy = {
@@ -141,7 +221,7 @@
     var android = /Android/i.test(ua);
     var ios = /iPhone|iPad|iPod/i.test(ua) ||
       (/Macintosh/i.test(ua) && window.navigator.maxTouchPoints > 1);
-    var theme = (sdkConfig && sdkConfig.theme) || options.THEME || options.theme || {};
+    var theme = sdkConfig.theme || options.THEME || options.theme || {};
     var colors = theme.colors || {};
     banner = document.createElement("section");
     banner.setAttribute("data-gafa-browser-banner-timeout", "");
@@ -180,8 +260,8 @@
     if (android) {
       var chrome = document.createElement("a");
       var location = window.location;
-      chrome.href = "intent://" + location.host + location.pathname + location.search +
-        "#Intent;scheme=https;package=com.android.chrome;end";
+      chrome.href = "intent://" + location.host + location.pathname + location.search + location.hash +
+        "#Intent;scheme=" + location.protocol.slice(0, -1) + ";package=com.android.chrome;end";
       chrome.textContent = copy.chrome;
       chrome.style.cssText = "display:inline-flex;align-items:center;min-width:44px;min-height:44px;" +
         "box-sizing:border-box;margin-top:10px;padding:0 12px;font-weight:600;text-decoration:none;" +
@@ -208,6 +288,9 @@
       }
     });
     (document.body || document.documentElement).appendChild(banner);
+    appFlagTimer = window.setInterval(function () {
+      if (window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ === true) stopWatchingMount();
+    }, 250);
   }
 
   function dismissBanner() {

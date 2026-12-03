@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { browserBannerCopy } from "./browser/frases";
+import { bootGafaSdk, bootGafaSdkFromDom } from "./embed";
+import { parseSdkConfig } from "./config";
+import { SDK_RENDERED_ATTR } from "./lifecycle";
 import {
   GAFA_SDK_FALLBACK_BUNDLE,
   GAFA_SDK_GITHUB_TIP,
@@ -45,16 +48,21 @@ describe("cdnLoader", () => {
 describe("gafa-sdk-loader.js", () => {
   const host = window as Window & { __GAFA_SDK_LOADER__?: boolean };
 
-  afterEach(() => {
+  afterEach(async () => {
+    await act(() => window.GafaThemeSDK?.unmountAll?.());
+    delete window.GafaThemeSDK;
+    delete window.GafaSdk;
+    delete window.GafaSdkReady;
+    delete window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__;
     delete host.__GAFA_SDK_LOADER__;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     document.head.innerHTML = "";
     document.body.innerHTML = "";
-    // Give the loader a successful mount to release any pending timeout/listeners.
-    window.GafaThemeSDK = { mount: vi.fn() } as unknown as Window["GafaThemeSDK"];
+    // Suppress the notice to release any watcher left by a failed assertion.
+    document.body.setAttribute("data-gafa-webview", "true");
     window.dispatchEvent(new Event("buq:sdk:ready"));
-    delete window.GafaThemeSDK;
+    document.body.removeAttribute("data-gafa-webview");
     vi.useRealTimers();
     document.documentElement.removeAttribute("lang");
     document.documentElement.removeAttribute("data-gf-autoscan");
@@ -141,11 +149,18 @@ describe("gafa-sdk-loader.js", () => {
     });
   });
 
+  const instagram = "Mozilla/5.0 (iPhone) Instagram";
+  const webview = "Mozilla/5.0 (Linux; Android 14; wv) Version/4.0 Chrome/136.0.0.0";
+  const mountPoint = '<div data-gafa-v2="meetings-calendar"></div>';
+  const timeoutBanner = () => document.querySelector("[data-gafa-browser-banner-timeout]");
+
   function startPendingLoader() {
     vi.useFakeTimers();
+    const timers = vi.spyOn(window, "setTimeout");
     vi.stubGlobal("fetch", vi.fn().mockReturnValue(new Promise(() => undefined)));
     // eslint-disable-next-line no-eval
     eval(readFileSync(LOADER_PATH, "utf8"));
+    return timers;
   }
 
   it.each([
@@ -154,9 +169,9 @@ describe("gafa-sdk-loader.js", () => {
     { configured: "", html: "fr-CA", lang: "fr" },
     { configured: "", html: "", lang: "es" },
   ] as const)("shows localized plain DOM after nine seconds ($configured, $html)", ({ configured, html, lang }) => {
-    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (iPhone) Instagram");
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(instagram);
     document.documentElement.lang = html;
-    document.body.innerHTML = `<script data-gafa-options type="application/json">{"language":"${configured}"}</script>`;
+    document.body.innerHTML = `<script data-gafa-options type="application/json">{"language":"${configured}"}</script>${mountPoint}`;
     startPendingLoader();
 
     vi.advanceTimersByTime(8999);
@@ -176,52 +191,197 @@ describe("gafa-sdk-loader.js", () => {
   });
 
   it("offers the Android intent even when sessionStorage throws", () => {
-    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 14; wv)");
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(webview);
     vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => {
       throw new DOMException("The operation is insecure", "SecurityError");
     });
     document.documentElement.lang = "en";
     document.body.innerHTML = `
       <script data-gf-options type="application/json">{"THEME":{"colors":{"brand":"#176b58"}}}</script>
+      ${mountPoint}
     `;
-    window.history.replaceState(null, "", "/calendar?location=2");
+    window.history.replaceState(null, "", "/calendar?location=2#schedule");
     startPendingLoader();
     vi.advanceTimersByTime(9000);
 
     const banner = screen.getByRole("region", { name: "Open in your browser" });
     expect(banner.style.getPropertyValue("--gafa-banner-brand")).toBe("#176b58");
     expect(within(banner).getByRole("link", { name: "Open in Chrome" }).getAttribute("href")).toBe(
-      `intent://${window.location.host}/calendar?location=2#Intent;scheme=https;package=com.android.chrome;end`,
+      `intent://${window.location.host}/calendar?location=2#schedule#Intent;scheme=${window.location.protocol.slice(0, -1)};package=com.android.chrome;end`,
     );
     fireEvent.click(screen.getByRole("button", { name: "Dismiss notice" }));
     expect(screen.queryByRole("region")).toBeNull();
     expect(document.documentElement.hasAttribute("data-gafa-browser-banner-dismissed")).toBe(true);
   });
 
-  it("shows the timeout if the SDK exists but the calendar never mounted, then clears it on mount", () => {
-    document.body.innerHTML = '<div data-gf-theme="meetings-calendar"></div>';
-    window.GafaThemeSDK = { mount: vi.fn() } as unknown as Window["GafaThemeSDK"];
-    startPendingLoader();
+  it.each([
+    "Mozilla/5.0 Chrome/136.0.0.0",
+    "Mozilla/5.0 Version/18.0 Safari/605.1.15",
+    webview,
+  ])("does not arm a timeout for healthy storage in %s", (ua) => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(ua);
+    document.body.innerHTML = mountPoint;
+    const timers = startPendingLoader();
+    expect(timers).not.toHaveBeenCalledWith(expect.any(Function), 9000);
     vi.advanceTimersByTime(9000);
-    expect(screen.getByRole("region")).toBeTruthy();
-
-    document.querySelector("[data-gf-theme]")?.setAttribute("data-gafa-sdk-root", "1");
-    window.dispatchEvent(new Event("buq:sdk:mounted"));
-    expect(screen.queryByRole("region")).toBeNull();
+    expect(timeoutBanner()).toBeNull();
   });
 
-  it("stays hidden when the calendar mounts within the timeout", () => {
-    document.body.innerHTML = '<div data-gafa-v2="meetings-calendar" data-gafa-sdk-root="1"></div>';
-    window.GafaThemeSDK = { mount: vi.fn() } as unknown as Window["GafaThemeSDK"];
+  it.each([
+    "",
+    '<div data-gf-theme="fancy"></div>',
+    '<div data-gafa-v2="purchase-button"><button>Buy</button></div>',
+    '<div data-gf-theme="unknown-widget"></div>',
+  ])("does not arm a timeout without a rendering shortcode: %s", (body) => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(instagram);
+    document.body.innerHTML = body;
+    const timers = startPendingLoader();
+    expect(timers).not.toHaveBeenCalledWith(expect.any(Function), 9000);
+  });
+
+  it("waits for DOMContentLoaded to find shortcodes below a head script", () => {
+    vi.spyOn(document, "readyState", "get").mockReturnValue("loading");
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(instagram);
+    const timers = startPendingLoader();
+    expect(timers).not.toHaveBeenCalledWith(expect.any(Function), 9000);
+    document.body.innerHTML = mountPoint;
+    document.dispatchEvent(new Event("DOMContentLoaded"));
+    expect(timers).toHaveBeenCalledWith(expect.any(Function), 9000);
+    vi.advanceTimersByTime(9000);
+    expect(timeoutBanner()).not.toBeNull();
+  });
+
+  it("does not arm a timeout when auto-scan is off", () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(instagram);
+    document.body.innerHTML = mountPoint;
+    document.documentElement.setAttribute("data-gf-autoscan", "off");
+    const timers = startPendingLoader();
+    expect(timers).not.toHaveBeenCalledWith(expect.any(Function), 9000);
+  });
+
+  it.each([
+    '<script data-gf-options type="application/json">{"disableOpenInBrowserBanner":true}</script>',
+    '<script data-gafa-options type="application/json">{"disableOpenInBrowserBanner":true}</script>',
+    '<div data-gf-webview="true"></div>',
+    '<div data-gafa-webview="true"></div>',
+  ])("does not arm a timeout for an app opt-out: %s", (options) => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(instagram);
+    vi.spyOn(window, "sessionStorage", "get").mockReturnValue(null as unknown as Storage);
+    document.body.innerHTML = options + mountPoint;
+    const timers = startPendingLoader();
+    expect(timers).not.toHaveBeenCalledWith(expect.any(Function), 9000);
+  });
+
+  it.each(["FBAN/FBIOS", "FBAV/500.0", "FB_IAB/FB4A"])("arms the timeout for Facebook UA marker %s", (marker) => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(`${webview} [${marker}]`);
+    document.body.innerHTML = mountPoint;
+    const timers = startPendingLoader();
+    expect(timers).toHaveBeenCalledWith(expect.any(Function), 9000);
+    vi.advanceTimersByTime(9000);
+    expect(timeoutBanner()).not.toBeNull();
+  });
+
+  it("shows the timeout when a generic WebView gets a null storage object", () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(webview);
+    vi.spyOn(window, "localStorage", "get").mockReturnValue(null as unknown as Storage);
+    document.body.innerHTML = mountPoint;
     startPendingLoader();
     vi.advanceTimersByTime(9000);
-    expect(screen.queryByRole("region")).toBeNull();
+    expect(timeoutBanner()).not.toBeNull();
+  });
+
+  it("honors an app window flag already present when the loader runs", () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(instagram);
+    window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true;
+    document.body.innerHTML = mountPoint;
+    const timers = startPendingLoader();
+    expect(timers).not.toHaveBeenCalledWith(expect.any(Function), 9000);
+  });
+
+  it("honors a late app window flag before either fallback or SDK render", async () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(instagram);
+    document.body.innerHTML = mountPoint;
+    const timers = startPendingLoader();
+    expect(timers).toHaveBeenCalledWith(expect.any(Function), 9000);
+
+    vi.advanceTimersByTime(8999);
+    window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true;
+    vi.advanceTimersByTime(1);
+    expect(timeoutBanner()).toBeNull();
+
+    const config = parseSdkConfig({ companyId: 80, analyticsEnabled: false });
+    await act(() => { bootGafaSdk(config, document, window, { useMockClient: true }); });
+    expect(document.querySelector(`[${SDK_RENDERED_ATTR}="1"]`)).not.toBeNull();
+    expect(screen.queryByRole("region", { name: "Abrir en tu navegador" })).toBeNull();
+  });
+
+  it("does not treat the TOKENMOVIL registration field as an app opt-out", () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(instagram);
+    document.body.innerHTML =
+      '<script data-gf-options type="application/json">{"TOKENMOVIL":"registration-field"}</script>' + mountPoint;
+    startPendingLoader();
+    vi.advanceTimersByTime(9000);
+    expect(timeoutBanner()).not.toBeNull();
+  });
+
+  it("takes down a visible fallback when the app flag arrives", () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(instagram);
+    document.body.innerHTML = mountPoint;
+    startPendingLoader();
+    vi.advanceTimersByTime(9000);
+    expect(timeoutBanner()).not.toBeNull();
+
+    window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true;
+    vi.advanceTimersByTime(250);
+    expect(timeoutBanner()).toBeNull();
+  });
+
+  it.each([
+    { shortcode: "meetings-calendar", late: false },
+    { shortcode: "login-register", late: true },
+  ])("recognizes the real SDK render of $shortcode (late: $late)", async ({ shortcode, late }) => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(instagram);
+    document.body.innerHTML = `
+      <script data-gafa-options type="application/json">{"COMPANY_ID":80,"ANALYTICS":false}</script>
+      <div data-gafa-v2="${shortcode}"></div>
+    `;
+    const mount = document.querySelector("[data-gafa-v2]")!;
+    const timers = startPendingLoader();
+    expect(timers).toHaveBeenCalledWith(expect.any(Function), 9000);
+    if (late) {
+      vi.advanceTimersByTime(9000);
+      expect(timeoutBanner()).not.toBeNull();
+    }
+
+    await act(async () => {
+      bootGafaSdkFromDom(document, window, { useMockClient: true });
+      expect(mount.getAttribute("data-gafa-sdk-root")).toBe("1");
+      expect(mount.getAttribute(SDK_RENDERED_ATTR)).toBeNull();
+    });
+    expect(mount.getAttribute(SDK_RENDERED_ATTR)).toBe("1");
+    expect(mount.querySelector(".gafa-sdk")).not.toBeNull();
+    vi.advanceTimersByTime(9000);
+    expect(timeoutBanner()).toBeNull();
+  });
+
+  it("removes a visible timeout notice when the SDK starts with the app opt-out", async () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(instagram);
+    document.body.innerHTML = mountPoint;
+    startPendingLoader();
+    vi.advanceTimersByTime(9000);
+    expect(timeoutBanner()).not.toBeNull();
+
+    const config = parseSdkConfig({ companyId: 80, analyticsEnabled: false, disableOpenInBrowserBanner: true });
+    await act(() => { bootGafaSdk(config, document, window, { useMockClient: true }); });
+    expect(screen.queryByRole("region", { name: "Abrir en tu navegador" })).toBeNull();
   });
 
   it("honors dismissal from an earlier page in the same session", () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(instagram);
+    document.body.innerHTML = mountPoint;
     sessionStorage.setItem("gafa-sdk:browser-banner-dismissed", "1");
     startPendingLoader();
     vi.advanceTimersByTime(9000);
-    expect(screen.queryByRole("region")).toBeNull();
+    expect(timeoutBanner()).toBeNull();
   });
 });

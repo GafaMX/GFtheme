@@ -20,7 +20,17 @@ Preselect a service with `?service=123` (id) or the v1 query `?filter_service=Pi
 
 ## In-app browsers
 
-If the browser blocks Web Storage, SDK V2 uses memory for the current page so the calendar can still load. Sign-in and preferences kept only in memory reset on reload. The SDK shows a dismissible notice in supported in-app browsers or when storage is blocked. On Android it offers to open the page in Chrome. On iPhone and iPad it explains how to open it in Safari. The CDN loader also shows the notice if the SDK has not mounted after about nine seconds. Dismissal lasts for the tab session when session storage is available, or for the current page otherwise.
+If the browser blocks Web Storage, SDK V2 uses memory for the current page so the calendar can still load. Sign-in and preferences kept only in memory reset on reload.
+
+The dismissible notice appears in Instagram or Facebook/Messenger, or if a storage probe fails. The CDN loader applies the same rules and waits about nine seconds for a declared widget to render. On Android the Chrome action preserves the original page URL. On iPhone and iPad the notice explains how to open the page in Safari. Dismissal lasts for the tab session when session storage is available, or for the current page otherwise.
+
+Buq and studio apps should inject the following with their SSO credentials. Prefer a document-start UserScript so the notice is suppressed before the first render.
+
+```js
+window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true;
+```
+
+The loader checks this flag again at timeout, and a visible notice closes if the app sets the flag later. For an app-only embed, you can also set `disableOpenInBrowserBanner: true` in `createGafaSdk` or `"disableOpenInBrowserBanner": true` in the inline `[data-gf-options]` or `[data-gafa-options]` JSON. Use runtime injection for apps that share the public studio page so visitors from Instagram still see the notice.
 
 ## Programmatic usage
 

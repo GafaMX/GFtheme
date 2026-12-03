@@ -1,11 +1,17 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ExternalLink, X } from "lucide-react";
 import { safeStorage } from "../storage/safeStorage";
-import { ThemeProvider, type GafaBrandTheme } from "../theme/theme";
+import { ThemeProvider } from "../theme/theme";
+import type { GafaSdkConfig } from "../config";
 import type { SdkLang } from "../widgets/bookedMeeting";
 import { browserBannerCopy } from "./frases";
-import { buildChromeIntent, shouldShowBrowserBanner } from "./inAppBrowser";
+import {
+  APP_WEBVIEW_SELECTOR,
+  buildChromeIntent,
+  isBrowserBannerDisabledByApp,
+  shouldShowBrowserBanner,
+} from "./inAppBrowser";
 import "./browserBanner.css";
 
 const DISMISS_KEY = "gafa-sdk:browser-banner-dismissed";
@@ -19,8 +25,17 @@ function wasDismissed(): boolean {
 }
 
 function BrowserBanner({ language }: { language: SdkLang }) {
-  const [dismissed, setDismissed] = useState(false);
-  if (dismissed || wasDismissed()) return null;
+  const [hidden, setHidden] = useState(false);
+  const visible = !hidden && !isBrowserBannerDisabledByApp() && !wasDismissed();
+  useEffect(() => {
+    if (!visible) return;
+    // A native UserScript can set the flag after the first widget has rendered.
+    const interval = window.setInterval(() => {
+      if (isBrowserBannerDisabledByApp()) setHidden(true);
+    }, 250);
+    return () => window.clearInterval(interval);
+  }, [visible]);
+  if (!visible) return null;
 
   const copy = browserBannerCopy[language];
   const userAgent = window.navigator.userAgent;
@@ -31,7 +46,7 @@ function BrowserBanner({ language }: { language: SdkLang }) {
   function dismiss() {
     safeStorage.setItem("session", DISMISS_KEY, "1");
     document.documentElement.setAttribute(DISMISSED_ATTR, "");
-    setDismissed(true);
+    setHidden(true);
   }
 
   return (
@@ -64,16 +79,12 @@ function BrowserBanner({ language }: { language: SdkLang }) {
   );
 }
 
-export function mountBrowserBanner({
-  language,
-  theme,
-  storageScope,
-}: {
-  language: SdkLang;
-  theme?: GafaBrandTheme;
-  storageScope: string;
-}): (() => void) | undefined {
-  if (typeof document === "undefined" || !document.body || wasDismissed() ||
+export function mountBrowserBanner(
+  config: Pick<GafaSdkConfig, "language" | "theme" | "disableOpenInBrowserBanner">,
+  storageScope: string,
+): (() => void) | undefined {
+  if (config.disableOpenInBrowserBanner || typeof document === "undefined" || !document.body ||
+    isBrowserBannerDisabledByApp() || document.querySelector(APP_WEBVIEW_SELECTOR) || wasDismissed() ||
     document.querySelector(`[${HOST_ATTR}]`) ||
     !shouldShowBrowserBanner(window.navigator.userAgent)) return;
 
@@ -82,8 +93,8 @@ export function mountBrowserBanner({
   const root = createRoot(host);
   document.body.appendChild(host);
   root.render(
-    <ThemeProvider theme={theme} storageScope={storageScope}>
-      <BrowserBanner language={language} />
+    <ThemeProvider theme={config.theme} storageScope={storageScope}>
+      <BrowserBanner language={config.language} />
     </ThemeProvider>,
   );
 

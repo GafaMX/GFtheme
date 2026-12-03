@@ -1,6 +1,8 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGafaSdk } from "../runtime";
+import { bootGafaSdkFromDom } from "../embed";
+import type { GafaSdkConfigInput } from "../config";
 import { safeStorage } from "../storage/safeStorage";
 import { browserBannerCopy } from "./frases";
 import { buildChromeIntent, isInAppBrowser, shouldShowBrowserBanner } from "./inAppBrowser";
@@ -16,7 +18,7 @@ describe("in-app browser detection", () => {
     [`${safari} [FBAN/FBIOS]`, true],
     [`${safari} [FBAV/500.0]`, true],
     [`${chrome} [FB_IAB/FB4A]`, true],
-    [webview, true],
+    [webview, false],
     [safari, false],
     [chrome, false],
   ])("detects %s as %s", (ua, inApp) => {
@@ -24,10 +26,13 @@ describe("in-app browser detection", () => {
     expect(shouldShowBrowserBanner(ua)).toBe(inApp);
   });
 
-  it("builds the Android HTTPS intent from the current host, path and query", () => {
-    const location = new URL("https://studio.example:443/reservar/caf%C3%A9?service=7&lang=fr#calendar");
+  it.each([
+    ["http://studio.example:8080", "studio.example:8080", "http"],
+    ["https://studio.example", "studio.example", "https"],
+  ])("builds the Android intent with the original scheme and fragment for %s", (origin, host, scheme) => {
+    const location = new URL(`${origin}/reservar/caf%C3%A9?service=7&lang=fr#calendar%20view#today`);
     expect(buildChromeIntent(location)).toBe(
-      "intent://studio.example/reservar/caf%C3%A9?service=7&lang=fr#Intent;scheme=https;package=com.android.chrome;end",
+      `intent://${host}/reservar/caf%C3%A9?service=7&lang=fr#calendar%20view#today#Intent;scheme=${scheme};package=com.android.chrome;end`,
     );
   });
 });
@@ -35,11 +40,11 @@ describe("in-app browser detection", () => {
 describe("browser banner", () => {
   let sdk: ReturnType<typeof createGafaSdk> | undefined;
 
-  async function mountWidget(language: string, ua: string) {
+  async function mountWidget(language: string, ua: string, config: Partial<GafaSdkConfigInput> = {}) {
     vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(ua);
     const target = document.createElement("div");
     document.body.appendChild(target);
-    sdk ??= createGafaSdk({ companyId: 80, language, analyticsEnabled: false }, { useMockClient: true });
+    sdk ??= createGafaSdk({ companyId: 80, language, analyticsEnabled: false, ...config }, { useMockClient: true });
     await act(() => { sdk!.mountHeaderControls(target); });
     return target;
   }
@@ -47,6 +52,12 @@ describe("browser banner", () => {
   afterEach(async () => {
     await act(() => sdk?.unmountAll());
     sdk = undefined;
+    delete window.GafaThemeSDK;
+    delete window.GafaSdk;
+    delete window.GafaSdkReady;
+    delete window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__;
+    vi.useRealTimers();
+    document.body.removeAttribute("data-gf-webview");
     vi.restoreAllMocks();
     safeStorage.removeItem("session", "gafa-sdk:browser-banner-dismissed");
     document.documentElement.removeAttribute("data-gafa-browser-banner-dismissed");
@@ -67,12 +78,13 @@ describe("browser banner", () => {
   });
 
   it("shows one Chrome action across widget roots and remembers keyboard dismissal for this session", async () => {
-    window.history.replaceState(null, "", "/reservar?service=7");
+    vi.spyOn(window, "localStorage", "get").mockReturnValue(null as unknown as Storage);
+    window.history.replaceState(null, "", "/reservar?service=7#schedule");
     const first = await mountWidget("en", webview);
     await mountWidget("en", webview);
     const banner = screen.getByRole("region", { name: "Open in your browser" });
     expect(within(banner).getByRole("link", { name: "Open in Chrome" }).getAttribute("href")).toBe(
-      `intent://${window.location.host}/reservar?service=7#Intent;scheme=https;package=com.android.chrome;end`,
+      `intent://${window.location.host}/reservar?service=7#schedule#Intent;scheme=${window.location.protocol.slice(0, -1)};package=com.android.chrome;end`,
     );
     const close = within(banner).getByRole("button", { name: "Dismiss notice" });
     close.focus();
@@ -96,8 +108,55 @@ describe("browser banner", () => {
     expect(screen.queryByRole("region", { name: "Abrir en tu navegador" })).toBeNull();
   });
 
-  it.each([safari, chrome])("stays hidden in a working regular browser", async (ua) => {
+  it.each([safari, chrome, webview])("stays hidden in a working regular browser", async (ua) => {
     await mountWidget("en", ua);
     expect(screen.queryByRole("region", { name: "Open in your browser" })).toBeNull();
+  });
+
+  it("suppresses the notice through SDK config even in Instagram with blocked storage", async () => {
+    vi.spyOn(window, "sessionStorage", "get").mockReturnValue(null as unknown as Storage);
+    await mountWidget("en", instagram, { disableOpenInBrowserBanner: true });
+    expect(screen.queryByRole("region", { name: "Open in your browser" })).toBeNull();
+  });
+
+  it("honors an app WebView marker when storage is blocked", async () => {
+    document.body.setAttribute("data-gf-webview", "true");
+    vi.spyOn(window, "localStorage", "get").mockReturnValue(null as unknown as Storage);
+    await mountWidget("en", webview);
+    expect(screen.queryByRole("region", { name: "Open in your browser" })).toBeNull();
+  });
+
+  it("removes an existing notice when data-gf-options opts out", async () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(instagram);
+    const options = document.createElement("script");
+    options.setAttribute("data-gf-options", "");
+    options.type = "application/json";
+    options.textContent = '{"COMPANY_ID":80,"language":"en","ANALYTICS":false,"TOKENMOVIL":"registration-field"}';
+    document.body.appendChild(options);
+    document.body.insertAdjacentHTML("beforeend", '<div data-gafa-v2="login-register"></div>');
+    await act(() => { sdk = bootGafaSdkFromDom(document, window, { useMockClient: true }); });
+    expect(screen.getByRole("region", { name: "Open in your browser" })).toBeTruthy();
+
+    options.textContent = '{"COMPANY_ID":80,"language":"en","ANALYTICS":false,"disableOpenInBrowserBanner":true}';
+    await act(() => { sdk = bootGafaSdkFromDom(document, window, { useMockClient: true }); });
+    expect(screen.queryByRole("region", { name: "Open in your browser" })).toBeNull();
+  });
+
+  it("honors the app window flag before mounting even with blocked storage", async () => {
+    window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true;
+    vi.spyOn(window, "sessionStorage", "get").mockReturnValue(null as unknown as Storage);
+    await mountWidget("en", instagram);
+    expect(screen.queryByRole("region", { name: "Open in your browser" })).toBeNull();
+  });
+
+  it("closes an existing SDK notice when the app injects the window flag", async () => {
+    vi.useFakeTimers();
+    await mountWidget("en", instagram);
+    expect(screen.getByRole("region", { name: "Open in your browser" })).toBeTruthy();
+
+    window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true;
+    await act(() => { vi.advanceTimersByTime(250); });
+    expect(screen.queryByRole("region", { name: "Open in your browser" })).toBeNull();
+    expect(sessionStorage.getItem("gafa-sdk:browser-banner-dismissed")).toBeNull();
   });
 });

@@ -1,4 +1,4 @@
-import React, { type ReactNode } from "react";
+import React, { useLayoutEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { parseSdkConfig, type GafaSdkConfigInput, type GafaSdkConfig } from "./config";
@@ -44,6 +44,7 @@ import {
   markExplicitRoot,
   markSdkRoot,
   nodeContainsMount,
+  SDK_RENDERED_ATTR,
   type SdkMountOptions,
 } from "./lifecycle";
 import "./theme/theme.css";
@@ -228,6 +229,14 @@ function silenceLegacyFancy() {
   });
 }
 
+function WidgetRenderSignal({ element }: { element: Element }) {
+  useLayoutEffect(() => {
+    element.setAttribute(SDK_RENDERED_ATTR, "1");
+    return () => element.removeAttribute(SDK_RENDERED_ATTR);
+  }, [element]);
+  return null;
+}
+
 export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions = {}): GafaSdk {
   const config = parseSdkConfig(input);
   const events = createEventBus();
@@ -302,6 +311,7 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
                 storageScope={storageScope}
               >
                 {node}
+                <WidgetRenderSignal element={element} />
               </ThemeProvider>
             </ImagesProvider>
           </QueryClientProvider>
@@ -312,11 +322,7 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
       mountsByElement.set(element, mounted);
       if (element instanceof HTMLElement) markSdkRoot(element);
       if (mounts.size === 1) {
-        removeBrowserBanner = mountBrowserBanner({
-          language: config.language,
-          theme: config.theme,
-          storageScope,
-        });
+        removeBrowserBanner = mountBrowserBanner(config, storageScope);
       }
       return mounted;
     } catch (error) {

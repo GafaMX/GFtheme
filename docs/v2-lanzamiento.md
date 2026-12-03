@@ -32,7 +32,11 @@ Sitios que siguen en v1 (`main.min.js`) no cargan esta URL y no se enteran del p
 
 ## Navegadores dentro de apps
 
-Si el navegador bloquea el almacenamiento web, el SDK V2 usa la memoria de la página para que el calendario pueda cargar. Al recargar se pierden la sesión y las preferencias que solo se guardaron en memoria. En navegadores integrados compatibles, o si el almacenamiento está bloqueado, se muestra el aviso «Abrir en tu navegador». En Android ofrece abrir Chrome y en iPhone o iPad indica cómo abrir Safari. El loader también muestra el aviso si el SDK no se monta en unos nueve segundos. Si lo cierras, se recuerda durante la sesión de la pestaña, o solo en la página actual si el almacenamiento de sesión está bloqueado.
+Si el navegador bloquea el almacenamiento web, el SDK V2 usa la memoria de la página para que el calendario pueda cargar. Al recargar se pierden la sesión y las preferencias que solo se guardaron en memoria.
+
+El aviso «Abrir en tu navegador» aparece en Instagram, Facebook o Messenger, o cuando falla la prueba de almacenamiento. El loader usa la misma regla y espera unos nueve segundos si la página declara un widget del SDK. En Android el enlace a Chrome conserva la URL completa y en iPhone o iPad el aviso indica cómo abrir Safari. Si lo cierras, se recuerda durante la sesión de la pestaña o solo en la página actual si el almacenamiento de sesión está bloqueado.
+
+El equipo de buq-app y de apps de estudios debe inyectar `window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true` junto con el SSO, idealmente en un UserScript al inicio del documento. Si la app comparte la página pública del estudio, usa esa inyección para que las visitas desde Instagram sigan viendo el aviso. Para un embed exclusivo de la app también se puede usar `"disableOpenInBrowserBanner": true` en el JSON de opciones del HTML.
 
 ## Regla permanente: `v2/main` y `cdn-live` salen juntas
 
