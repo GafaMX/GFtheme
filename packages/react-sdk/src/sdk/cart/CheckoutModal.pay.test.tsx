@@ -712,9 +712,10 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
 
     fireEvent.click(payButton());
 
-    await waitFor(() => {
-      expect(screen.getByText(/ya fue cobrada/i)).toBeTruthy();
-    });
+    const notice = await screen.findByRole("alert");
+    expect(notice.textContent).toContain("No vuelvas a pagar.");
+    expect(notice.textContent).toContain("Referencia de compra: 88");
+    expect(notice.textContent).toContain("El cargo a tu tarjeta se realizó");
     expect(stripe).toHaveBeenCalledTimes(1);
     expect(pollInitialPurchaseStatus).toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /revisar pago|registrar compra/i })).toBeTruthy();

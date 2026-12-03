@@ -48,28 +48,36 @@ export function formatStoreCreditMoney(amount: number, currency: MoneyCurrency, 
     : `${currency.prefix}${number}`;
 }
 
-export const ambiguousStoreCreditInput = /^\d+[.,]\d{3}$/;
-
-export function parseStoreCredit(value: string, formatter: Intl.NumberFormat): number {
-  const text = value.replace(/\s/g, "");
-  if (!/^(?:\d+(?:[.,]\d+)*[.,]?|[.,]\d+)$/.test(text)) return 0;
-
-  const comma = text.lastIndexOf(",");
-  const dot = text.lastIndexOf(".");
-  if (comma >= 0 && dot >= 0) {
-    return roundMoney(Number(comma > dot ? text.replace(/\./g, "").replace(",", ".") : text.replace(/,/g, "")));
+export function parseStoreCredit(value: string, formatter: Intl.NumberFormat): {
+  amount: number;
+  display?: string;
+} | undefined {
+  const text = value.trim().replace(/[\u00a0\u202f]/g, " ");
+  const group = formatter.formatToParts(1234567)
+    .find((part) => part.type === "group")?.value.replace(/[\u00a0\u202f]/g, " ");
+  const grouped = /^[1-9]\d{0,2}([., ])\d{3}(?:\1\d{3})*$/.exec(text);
+  const single = /^(\d*)([.,])(\d{0,3})$/.exec(text);
+  // One separator followed by three digits is grouping only in that locale.
+  // Repeated groups and mixed separators let us accept amounts pasted from elsewhere.
+  if (/^\d+$/.test(text) || (grouped && (!single || grouped[1] === group))) {
+    const amount = Number(text.replace(/[., ]/g, ""));
+    return Number.isFinite(amount) ? { amount } : undefined;
   }
-  const group = formatter.formatToParts(10000).find((part) => part.type === "group")?.value;
-  if (ambiguousStoreCreditInput.test(text) && (comma >= 0 ? group === "," : group === ".")) {
-    return roundMoney(Number(text.replace(/[.,]/, "")));
+  let normalized: string;
+  let fraction: string;
+  if (single && (single[1] || single[3])) {
+    normalized = `${single[1]}.${single[3]}`;
+    fraction = single[3];
+  } else {
+    const mixed = /^([1-9]\d{0,2}([., ])\d{3}(?:\2\d{3})*)([.,])(\d{1,3})$/.exec(text);
+    if (!mixed || mixed[2] === mixed[3]) return undefined;
+    normalized = `${mixed[1].replace(/[., ]/g, "")}.${mixed[4]}`;
+    fraction = mixed[4];
   }
-  if (/^\d{1,3}(,\d{3}){2,}$/.test(text)) {
-    return roundMoney(Number(text.replace(/,/g, "")));
-  }
-  if (/^\d{1,3}(\.\d{3}){2,}$/.test(text)) {
-    return roundMoney(Number(text.replace(/\./g, "")));
-  }
-  return roundMoney(Number(text.replace(",", ".")));
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed)) return undefined;
+  const amount = roundMoney(parsed);
+  return fraction.length === 3 ? { amount, display: formatter.format(amount) } : { amount };
 }
 
 const copy = {
@@ -80,19 +88,30 @@ const copy = {
     max: (amount: string) => `Máximo ${amount}`,
     available: "Disponible",
     empty: "Aún no tienes crédito a favor…",
-    payWithCard: (amount: string) => `Pagas ${amount} con tarjeta`,
-    coversOrder: "Cubre todo tu pedido",
     minimumAdjusted: (min: string) => `Ajustamos tu crédito para que el cargo a tu tarjeta sea de al menos ${min}`,
-    belowCardMinimum: (min: string) => `El total del pedido es menor que el cargo mínimo de ${min}`,
+    belowCardMinimum: (min: string) => `El pago con tarjeta requiere un mínimo de ${min}.`,
     summary: "Crédito en tienda",
     fullyCovered: "Tu crédito en tienda cubre todo el pedido",
-    fromCredit: (amount: string) => `${amount} salen de tu crédito en tienda`,
-    remainder: (amount: string) => `Completa el resto, ${amount}, con tarjeta`,
     totalChanged: (amount: string) => `El total que confirmó el estudio es ${amount}. Revisa tu pedido.`,
     validationFailed: "No pudimos validar tu crédito en tienda. Intenta de nuevo.",
     purchaseUnconfirmed: "No pudimos confirmar tu compra. Revisa tu historial de compras o contacta al estudio antes de intentarlo de nuevo.",
     chargedNotRegistered: "El cargo a tu tarjeta se realizó, pero la compra no quedó registrada. Contacta al estudio para que complete el registro.",
     purchaseReference: (reference: string) => `Referencia de compra: ${reference}`,
+    doNotPayAgain: "No vuelvas a pagar.",
+    copyReference: "Copiar",
+    copiedReference: "Referencia copiada.",
+    copyReferenceFailed: "No pudimos copiar la referencia. Puedes seleccionar el texto para copiarlo.",
+    registerPurchase: "Registrar compra",
+    registeringPurchase: "Registrando compra…",
+    registerCreditContext: "Consultaremos tu historial antes de volver a enviar el registro.",
+    registerContext: "Usa este botón para volver a enviar el registro de este pedido.",
+    checkPayment: "Revisar pago",
+    checkPaymentContext: "Consulta el estado de tu pago.",
+    invalidAmount: "Ingresa un monto válido.",
+    reviewOrder: "Revisa tu pedido y paga de forma segura. Si quieres agregar más, vuelve al paso anterior.",
+    reviewCoveredOrder: "Revisa tu pedido antes de confirmarlo.",
+    payable: "Pagas",
+    payOrder: "Pagar",
     pay: (amount: string) => `Pagar ${amount}`,
     confirm: "Confirmar pedido",
     subtotal: "Subtotal",
@@ -106,19 +125,30 @@ const copy = {
     max: (amount: string) => `Maximum ${amount}`,
     available: "Available",
     empty: "You don’t have any store credit yet…",
-    payWithCard: (amount: string) => `Pay ${amount} by card`,
-    coversOrder: "Covers your entire order",
     minimumAdjusted: (min: string) => `We adjusted your credit so your card is charged at least ${min}`,
-    belowCardMinimum: (min: string) => `The order total is below the minimum card charge of ${min}`,
+    belowCardMinimum: (min: string) => `Card payments require a minimum of ${min}.`,
     summary: "Store credit",
     fullyCovered: "Your store credit covers the entire order",
-    fromCredit: (amount: string) => `${amount} comes from your store credit`,
-    remainder: (amount: string) => `Pay the remaining ${amount} by card`,
     totalChanged: (amount: string) => `The studio confirmed a total of ${amount}. Review your order.`,
     validationFailed: "We couldn’t validate your store credit. Try again.",
     purchaseUnconfirmed: "We couldn’t confirm your purchase. Check your purchase history or contact the studio before trying again.",
     chargedNotRegistered: "Your card was charged, but your purchase wasn’t registered. Contact the studio to complete the registration.",
     purchaseReference: (reference: string) => `Purchase reference: ${reference}`,
+    doNotPayAgain: "Do not pay again.",
+    copyReference: "Copy",
+    copiedReference: "Reference copied.",
+    copyReferenceFailed: "We couldn’t copy the reference. You can select the text to copy it.",
+    registerPurchase: "Register purchase",
+    registeringPurchase: "Registering purchase…",
+    registerCreditContext: "We’ll check your purchase history before resubmitting the registration.",
+    registerContext: "Use this button to resubmit the registration for this order.",
+    checkPayment: "Check payment",
+    checkPaymentContext: "Check the status of your payment.",
+    invalidAmount: "Enter a valid amount.",
+    reviewOrder: "Review your order and pay securely. Go back if you’d like to add more items.",
+    reviewCoveredOrder: "Review your order before confirming it.",
+    payable: "You pay",
+    payOrder: "Pay",
     pay: (amount: string) => `Pay ${amount}`,
     confirm: "Confirm order",
     subtotal: "Subtotal",
@@ -132,19 +162,30 @@ const copy = {
     max: (amount: string) => `Maximum ${amount}`,
     available: "Disponible",
     empty: "Vous n’avez pas encore de crédit boutique…",
-    payWithCard: (amount: string) => `Vous payez ${amount} par carte`,
-    coversOrder: "Couvre toute votre commande",
     minimumAdjusted: (min: string) => `Nous avons ajusté votre crédit pour que le montant débité sur votre carte soit d’au moins ${min}`,
-    belowCardMinimum: (min: string) => `Le total de la commande est inférieur au montant minimum de ${min} pour un paiement par carte`,
+    belowCardMinimum: (min: string) => `Le paiement par carte exige un minimum de ${min}.`,
     summary: "Crédit boutique",
     fullyCovered: "Votre crédit boutique couvre toute la commande",
-    fromCredit: (amount: string) => `${amount} sont déduits de votre crédit boutique`,
-    remainder: (amount: string) => `Réglez le solde de ${amount} par carte`,
     totalChanged: (amount: string) => `Le studio a confirmé un total de ${amount}. Vérifiez votre commande.`,
     validationFailed: "Impossible de valider votre crédit boutique. Réessayez.",
     purchaseUnconfirmed: "Nous n’avons pas pu confirmer votre achat. Consultez votre historique d’achats ou contactez le studio avant de réessayer.",
     chargedNotRegistered: "Votre carte a été débitée, mais votre achat n’a pas été enregistré. Contactez le studio pour qu’il termine l’enregistrement.",
     purchaseReference: (reference: string) => `Référence de l’achat : ${reference}`,
+    doNotPayAgain: "Ne payez pas une deuxième fois.",
+    copyReference: "Copier",
+    copiedReference: "Référence copiée.",
+    copyReferenceFailed: "Impossible de copier la référence. Vous pouvez sélectionner le texte pour le copier.",
+    registerPurchase: "Enregistrer l’achat",
+    registeringPurchase: "Enregistrement de l’achat…",
+    registerCreditContext: "Nous consulterons votre historique d’achats avant de renvoyer la demande d’enregistrement.",
+    registerContext: "Utilisez ce bouton pour renvoyer la demande d’enregistrement de cette commande.",
+    checkPayment: "Vérifier le paiement",
+    checkPaymentContext: "Vérifiez l’état de votre paiement.",
+    invalidAmount: "Saisissez un montant valide.",
+    reviewOrder: "Vérifiez votre commande et payez en toute sécurité. Revenez à l’étape précédente pour ajouter des articles.",
+    reviewCoveredOrder: "Vérifiez votre commande avant de la confirmer.",
+    payable: "À payer",
+    payOrder: "Payer",
     pay: (amount: string) => `Payer ${amount}`,
     confirm: "Confirmer la commande",
     subtotal: "Sous-total",

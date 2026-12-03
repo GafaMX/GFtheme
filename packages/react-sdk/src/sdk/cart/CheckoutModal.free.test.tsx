@@ -277,7 +277,10 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
     fireEvent.blur(field);
     expect(field.value).toBe("25,01");
     expect(screen.queryByText("Maximum 275,00€")).toBeNull();
-    expect(screen.getByText(/vous payez 249,99€ par carte/i).id).toBe(field.getAttribute("aria-describedby"));
+    expect(screen.getByText("Disponible:").id).toBe(field.getAttribute("aria-describedby"));
+    expect(screen.getByText("À payer").nextElementSibling?.textContent).toBe("249,99€ EUR");
+    expect(screen.getByRole("button", { name: "Payer" })).toBeTruthy();
+    expect(screen.getByText(/vérifiez votre commande et payez en toute sécurité/i)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Tout utiliser" }));
     expect(field.value).toBe("275,00");
     expect(screen.getByText("Crédit boutique").nextElementSibling?.textContent).toBe("−275,00€");
@@ -285,7 +288,7 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
     expect(document.querySelector(".gafa-checkout__total-row--grand")?.getAttribute("aria-live")).toBe("polite");
   });
 
-  it.each(["0", "", "-25", "abc"])("apaga el crédito al salir de un monto %j", async (value) => {
+  it.each(["0", ""])("apaga el crédito al salir de un monto %j", async (value) => {
     useCartStore.setState({ lines: [paidLine] });
     renderCheckout(mockClient({
       getCheckoutConfig: async () => checkoutConfig({ canRedeemStoreCredit: true, storeCreditBalance: 25 }),
@@ -302,6 +305,29 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
     expect(screen.queryByText("Crédito en tienda")).toBeNull();
   });
 
+  it.each(["-25", "abc", "1.50.000"])("marca un monto inválido %j y conserva el crédito aplicado hasta que se corrige", async (value) => {
+    useCartStore.setState({ lines: [paidLine] });
+    renderCheckout(mockClient({
+      getCheckoutConfig: async () => checkoutConfig({ canRedeemStoreCredit: true, storeCreditBalance: 25 }),
+    }));
+    const checkbox = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Usar mi crédito en tienda" });
+    fireEvent.click(checkbox);
+    const pay = screen.getByRole<HTMLButtonElement>("button", { name: "Pagar" });
+    await waitFor(() => expect(pay.disabled).toBe(false));
+    const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Monto a usar" });
+    fireEvent.change(field, { target: { value } });
+    fireEvent.blur(field);
+    expect(field.value).toBe(value);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toBe("Ingresa un monto válido.");
+    expect(checkbox.checked).toBe(true);
+    expect(screen.getByText("Crédito en tienda").nextElementSibling?.textContent).toBe("−$25.00");
+    expect(pay.disabled).toBe(true);
+    fireEvent.change(field, { target: { value: "10" } });
+    expect(screen.queryByText("Ingresa un monto válido.")).toBeNull();
+    await waitFor(() => expect(pay.disabled).toBe(false));
+  });
+
   it("muestra el saldo cero con la tarjeta deshabilitada", async () => {
     useCartStore.setState({ lines: [paidLine] });
     renderCheckout(mockClient({
@@ -309,9 +335,34 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
     }));
     const checkbox = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Usar mi crédito en tienda" });
     expect(checkbox.disabled).toBe(true);
-    expect(screen.getByText("Disponible: $0.00")).toBeTruthy();
+    expect(screen.getByText("Disponible:").textContent).toBe("Disponible: $0.00");
     expect(screen.getByText("Aún no tienes crédito a favor…")).toBeTruthy();
     expect(screen.queryByRole("textbox", { name: "Monto a usar" })).toBeNull();
+  });
+
+  it("deshabilita el crédito parcial por debajo del mínimo y explica el motivo", async () => {
+    useCartStore.setState({ lines: [{ ...paidLine, price: 5 }] });
+    renderCheckout(mockClient({
+      getCheckoutConfig: async () => checkoutConfig({ canRedeemStoreCredit: true, storeCreditBalance: 4 }),
+    }));
+    const checkbox = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Usar mi crédito en tienda" });
+    const explanation = screen.getByText("El pago con tarjeta requiere un mínimo de $10.00.");
+    expect(checkbox.disabled).toBe(true);
+    expect(checkbox.checked).toBe(false);
+    expect(checkbox.getAttribute("aria-describedby")).toBe(explanation.id);
+    expect(screen.queryByText("−$0.00")).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Pagar $5.00" }).disabled).toBe(true);
+  });
+
+  it("permite que el crédito cubra por completo un pedido por debajo del mínimo", async () => {
+    useCartStore.setState({ lines: [{ ...paidLine, price: 5 }] });
+    renderCheckout(mockClient({
+      getCheckoutConfig: async () => checkoutConfig({ canRedeemStoreCredit: true, storeCreditBalance: 5 }),
+    }));
+    const checkbox = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Usar mi crédito en tienda" });
+    expect(checkbox.disabled).toBe(false);
+    fireEvent.click(checkbox);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Confirmar pedido" })).toBeTruthy();
   });
 
   it.each([
@@ -369,10 +420,11 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
     const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Amount to use" });
     expect(field.value).toBe(adjusted);
     expect(screen.getByText(`We adjusted your credit so your card is charged at least ${charge}`).getAttribute("role")).toBe("status");
-    expect(screen.getByRole("button", { name: `Pay ${charge}` })).toBeTruthy();
+    expect(screen.getByText("You pay").nextElementSibling?.textContent).toBe(`${charge} ${currency.suffix}`);
+    expect(screen.getByRole("button", { name: "Pay" })).toBeTruthy();
     fireEvent.change(field, { target: { value: adjusted.slice(0, -1) } });
     expect(screen.queryByText(/we adjusted your credit/i)).toBeNull();
-    expect(screen.getByRole("button", { name: `Pay ${charge}` })).toBeTruthy();
+    expect(screen.getByText("You pay").nextElementSibling?.textContent).toBe(`${charge} ${currency.suffix}`);
   });
 
   it("limita el crédito al saldo y lo reduce en silencio cuando cambian el descuento y el carrito", async () => {
@@ -425,7 +477,8 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
     });
     renderCheckout(client);
     fireEvent.click(await screen.findByRole("checkbox", { name: "Usar mi crédito en tienda" }));
-    const cta = await screen.findByRole<HTMLButtonElement>("button", { name: "Pagar $10.00" });
+    const cta = await screen.findByRole<HTMLButtonElement>("button", { name: "Pagar" });
+    expect(screen.getByText("Pagas").nextElementSibling?.textContent).toBe("$10.00 MXN");
     expect(screen.getByText("Ajustamos tu crédito para que el cargo a tu tarjeta sea de al menos $10.00").getAttribute("role")).toBe("status");
     await waitFor(() => expect(cta.disabled).toBe(false));
     const legacyMount = mocks.mountGafaPayWidget.mock.lastCall!;

@@ -393,7 +393,7 @@ describe("CheckoutModal matrícula", () => {
     );
     fireEvent.click(retry);
     expect(await screen.findByText("No pudimos confirmar tu compra. Revisa tu historial de compras o contacta al estudio antes de intentarlo de nuevo.")).toBeTruthy();
-    expect(screen.getByText(`Referencia de compra: ${reference}`)).toBeTruthy();
+    expect(screen.getByText(`Referencia de compra: ${reference!.slice(0, 8)}…${reference!.slice(-4)}`)).toBeTruthy();
     expect(retry.disabled).toBe(true);
     expect(history).toHaveBeenCalledTimes(3);
     expect(reservatePurchase).toHaveBeenCalledOnce();
@@ -429,7 +429,7 @@ describe("CheckoutModal matrícula", () => {
         reference: original.requestReference, brandSlug: "the-base", locationSlug: "pozuelo", stage: "enrollment",
       };
       expect(original.usedStoreCredit).toBe(10);
-      expect(screen.getByText(`Referencia de compra: ${detail.reference}`)).toBeTruthy();
+      expect(screen.getByText(`Referencia de compra: ${detail.reference!.slice(0, 8)}…${detail.reference!.slice(-4)}`)).toBeTruthy();
       expect(report).toHaveBeenCalledWith(expect.objectContaining({ detail }));
       expect(consoleError).toHaveBeenCalledWith("[gafa-sdk] Checkout charged but not registered", detail);
 

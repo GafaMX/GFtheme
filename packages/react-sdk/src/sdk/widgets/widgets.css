@@ -6797,6 +6797,10 @@ svg.gafa-acct-qr__image {
   transition: transform 0.18s ease;
 }
 
+.gafa-checkout__cart-toggle span + svg {
+  margin-left: auto;
+}
+
 .gafa-checkout__cart-toggle,
 .gafa-checkout__cart-head,
 .gafa-checkout__reserve-chip,
@@ -7225,8 +7229,7 @@ svg.gafa-acct-qr__image {
   gap: 0.7rem;
 }
 
-.gafa-checkout-credit,
-.gafa-checkout-credit-notice {
+.gafa-checkout-credit {
   background: var(--gafa-color-surface);
   border: 1px solid var(--gafa-color-border);
   border-radius: var(--gafa-radius-md);
@@ -7319,8 +7322,7 @@ svg.gafa-acct-qr__image {
   font-size: 0.78rem;
 }
 
-.gafa-checkout-credit__body p,
-.gafa-checkout-credit-notice p {
+.gafa-checkout-credit__body p {
   --gafa-type-size: 0.78rem;
   --gafa-type-leading: 1.4;
   --gafa-fg: var(--gafa-color-muted-text);
@@ -7329,10 +7331,9 @@ svg.gafa-acct-qr__image {
   margin: 0;
 }
 
-.gafa-checkout-credit-notice {
-  display: grid;
-  gap: 0.25rem;
-  margin-bottom: 1rem;
+.gafa-checkout-credit__body .gafa-checkout-credit__error {
+  --gafa-fg: var(--gafa-color-danger, #dc2626);
+  color: var(--gafa-fg);
 }
 
 .gafa-checkout-promo {
@@ -7600,10 +7601,11 @@ svg.gafa-acct-qr__image {
   font-size: 0.72rem;
   font-style: normal;
   font-weight: 600;
-  margin-left: 0.3rem;
 }
 
 .gafa-checkout__cta {
+  --gafa-control-min-height: 46px;
+  min-height: 46px;
   width: 100%;
 }
 
@@ -8462,9 +8464,31 @@ svg.gafa-acct-qr__image {
 }
 
 .gafa-checkout-pay-retry .gafa-sdk-button {
+  --gafa-control-min-height: 46px;
   justify-self: start;
-  min-height: 2.5rem;
+  min-height: 46px;
   padding-inline: 1.1rem;
+}
+
+.gafa-checkout-registration {
+  background: var(--gafa-color-surface);
+  border: 1px solid var(--gafa-color-border);
+  border-radius: var(--gafa-radius-md);
+  padding: 1rem;
+}
+
+.gafa-checkout-registration p {
+  margin: 0;
+}
+
+.gafa-checkout-registration__notice {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.gafa-checkout-registration__reference {
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 /* Mientras carga se mantiene montado pero fuera de vista: desmontarlo
