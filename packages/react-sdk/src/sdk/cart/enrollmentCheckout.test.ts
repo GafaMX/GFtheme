@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CartLine } from "./cartStore";
 import { ENROLLMENT_CHARGE_FAILED_MESSAGE, parseMembershipEnrollment } from "./membershipEnrollment";
-import { ENROLLMENT_CHARGE_ATTEMPTS, runSplitEnrollmentCheckout } from "./enrollmentCheckout";
+import { ENROLLMENT_CHARGE_ATTEMPTS, runSplitEnrollmentCheckout, type EnrollmentReservatePayload } from "./enrollmentCheckout";
 import { reservateRetryWait } from "./reservateRetry";
 
 const config = parseMembershipEnrollment({
@@ -84,6 +84,28 @@ describe("runSplitEnrollmentCheckout", () => {
       paymentData: undefined,
       usedStoreCredit: 30,
     }));
+    expect(chargeEnrollment).not.toHaveBeenCalled();
+  });
+
+  it("reintenta el registro de la membresía si solo la matrícula usa crédito", async () => {
+    const reservate = vi.fn(async (_payload: EnrollmentReservatePayload) => 0)
+      .mockRejectedValueOnce(new Error("Timeout"));
+    const chargeEnrollment = vi.fn(async () => ({ message: { token: "enroll" } }));
+    const result = await runSplitEnrollmentCheckout({
+      config,
+      lines: [silver, fee],
+      membershipPayment: { message: { token: "mem" } },
+      enrollmentStoreCredit: fee.price,
+      reservate,
+      chargeEnrollment,
+    });
+
+    expect(result.enrollmentOk).toBe(true);
+    expect(reservate.mock.calls).toHaveLength(3);
+    expect(reservate.mock.calls[0][0]).toEqual(reservate.mock.calls[1][0]);
+    expect(reservate.mock.calls[1][0]).toMatchObject({ lines: [silver], paymentData: { token: "mem" } });
+    expect(reservate.mock.calls[1][0].usedStoreCredit).toBeUndefined();
+    expect(reservate.mock.calls[2][0]).toMatchObject({ lines: [fee], usedStoreCredit: fee.price });
     expect(chargeEnrollment).not.toHaveBeenCalled();
   });
 

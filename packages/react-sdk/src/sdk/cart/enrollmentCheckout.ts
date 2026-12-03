@@ -75,7 +75,7 @@ export async function runSplitEnrollmentCheckout(input: {
       subscribe: input.autoRenew ?? true,
       setPayment: input.saveCard ?? true,
     });
-  const membershipResult = membershipCredit > 0 || enrollmentCredit > 0
+  const membershipResult = membershipCredit > 0
     ? await registerMembership(0)
     : await retryReservate(registerMembership);
   const membershipTotal = typeof membershipResult === "number" ? membershipResult : undefined;

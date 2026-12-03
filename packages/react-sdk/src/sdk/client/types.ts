@@ -406,6 +406,8 @@ export type CheckoutConfig = {
   giftCardsEnabled: boolean;
   discountCodesEnabled: boolean;
   canRedeemStoreCredit: boolean;
+  /** Overrides the card minimum in major units of the studio currency. */
+  minimumCardCharge?: number;
   /** Saldo del bloque `user` de create-form-template. */
   storeCreditBalance?: number;
   /** Solo lo que la clase acepta; en checkout sin clase, el catalogo completo. */
@@ -507,6 +509,8 @@ export type InitialPurchasePayload = {
   discountCode?: string | null;
   giftCode?: string | null;
   usedStoreCredit?: number;
+  /** Client-generated reference reused when submitting the same purchase again. */
+  requestReference?: string;
   /**
    * SOLO para el checkout alojado (Recurrente), donde el token lo emite la
    * pasarela al abrirse. Mandarlo en un cobro normal hace que gafa.fit registre

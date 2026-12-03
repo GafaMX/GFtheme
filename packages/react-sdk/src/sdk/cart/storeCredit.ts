@@ -1,5 +1,27 @@
 import { currencySymbolGoesAfter, type MoneyCurrency } from "./money";
 
+// Stripe's settlement currency minimums in major units. Studios can override
+// these via CheckoutConfig.minimumCardCharge if their processor requires it.
+// https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts
+const STRIPE_CARD_MINIMUM: Readonly<Record<string, number>> = {
+  USD: 0.50, AED: 2, ARS: 0.50, AUD: 0.50, BRL: 0.50, CAD: 0.50, CHF: 0.50,
+  COP: 0.50, CZK: 15, DKK: 2.50, EUR: 0.50, GBP: 0.30, HKD: 4, HUF: 175,
+  IDR: 0.50, ILS: 0.50, INR: 0.50, JPY: 50, KRW: 50, MXN: 10, MYR: 2,
+  NOK: 3, NZD: 0.50, PHP: 0.50, PLN: 2, RON: 2, RUB: 0.50, SEK: 3,
+  SGD: 0.50, THB: 10, ZAR: 0.50,
+};
+
+export function minimumCardCharge(currencyCode: string, override?: number): number {
+  const configured = roundMoney(override ?? 0);
+  return configured > 0 ? configured : STRIPE_CARD_MINIMUM[currencyCode.toUpperCase()] ?? 0.50;
+}
+
+export function adjustStoreCreditForMinimum(credit: number, total: number, minimum: number): number {
+  const remaining = roundMoney(total - credit);
+  if (credit <= 0 || remaining <= 0 || remaining >= minimum) return credit;
+  return Math.max(0, roundMoney(total - minimum));
+}
+
 export function roundMoney(amount: number): number {
   if (!Number.isFinite(amount)) return 0;
   return Math.round((amount + Number.EPSILON * Math.max(1, Math.abs(amount))) * 100) / 100;
@@ -11,11 +33,9 @@ export function maxStoreCredit(balance: number, totalBeforeCredit: number): numb
 
 export function storeCreditNumberFormat(currency: MoneyCurrency, language?: string) {
   const locale = currency.locale ?? language ?? "es";
-  const region = currency.code === "EUR" ? "ES" : currency.code.slice(0, 2);
-  const preferred = /^es$/i.test(locale) && region ? `es-${region}` : locale;
   const options = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
   try {
-    return new Intl.NumberFormat(preferred, options);
+    return new Intl.NumberFormat(locale, options);
   } catch {
     return new Intl.NumberFormat("es", options);
   }
@@ -57,6 +77,8 @@ const copy = {
     empty: "Aún no tienes crédito a favor…",
     payWithCard: (amount: string) => `Pagas ${amount} con tarjeta`,
     coversOrder: "Cubre todo tu pedido",
+    minimumAdjusted: (min: string) => `Ajustamos tu crédito para que el cargo a tu tarjeta sea de al menos ${min}`,
+    belowCardMinimum: (min: string) => `El total del pedido es menor que el cargo mínimo de ${min}`,
     summary: "Crédito en tienda",
     fullyCovered: "Tu crédito en tienda cubre todo el pedido",
     fromCredit: (amount: string) => `${amount} salen de tu crédito en tienda`,
@@ -78,6 +100,8 @@ const copy = {
     empty: "You don’t have any store credit yet…",
     payWithCard: (amount: string) => `Pay ${amount} by card`,
     coversOrder: "Covers your entire order",
+    minimumAdjusted: (min: string) => `We adjusted your credit so your card is charged at least ${min}`,
+    belowCardMinimum: (min: string) => `The order total is below the minimum card charge of ${min}`,
     summary: "Store credit",
     fullyCovered: "Your store credit covers the entire order",
     fromCredit: (amount: string) => `${amount} comes from your store credit`,
@@ -99,6 +123,8 @@ const copy = {
     empty: "Vous n’avez pas encore de crédit boutique…",
     payWithCard: (amount: string) => `Vous payez ${amount} par carte`,
     coversOrder: "Couvre toute votre commande",
+    minimumAdjusted: (min: string) => `Nous avons ajusté votre crédit pour que le montant débité sur votre carte soit d’au moins ${min}`,
+    belowCardMinimum: (min: string) => `Le total de la commande est inférieur au montant minimum de ${min} pour un paiement par carte`,
     summary: "Crédit boutique",
     fullyCovered: "Votre crédit boutique couvre toute la commande",
     fromCredit: (amount: string) => `${amount} sont déduits de votre crédit boutique`,

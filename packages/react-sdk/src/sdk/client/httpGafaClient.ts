@@ -47,7 +47,7 @@ import {
   parseGiftCodeCheckResponse,
 } from "../cart/giftCard";
 import { partitionGafaFitCart } from "../cart/gafaFitCart";
-import { formatCatalogAmount, resolveMoneyCurrency } from "../cart/money";
+import { formatCatalogAmount, hasMoneyCurrencyCode, resolveMoneyCurrency } from "../cart/money";
 import { roundMoney } from "../cart/storeCredit";
 import { purchaseAmountCap } from "../cart/purchaseCap";
 import { toFormBody } from "./formBody";
@@ -325,6 +325,10 @@ function buildPurchaseFormBody(payload: InitialPurchasePayload): Record<string, 
 
   if (payload.checkoutToken) {
     body.checkout_token = payload.checkoutToken;
+  }
+  // Optional form metadata. The server can use it for idempotency once supported.
+  if (payload.requestReference && !payload.dryRun) {
+    body.request_reference = payload.requestReference;
   }
   const usedStoreCredit = roundMoney(payload.usedStoreCredit ?? 0);
   if (usedStoreCredit > 0) {
@@ -1861,6 +1865,9 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
 
       const paymentRaw = parseJsonBlock<RawPaymentType[]>(readFancyBlock(doc, "payment_types")) ?? [];
       const currencyRaw = parseJsonBlock<RawCurrency>(readFancyBlock(doc, "currency"));
+      const fancyCurrency = resolveMoneyCurrency(currencyRaw);
+      const studioCurrency = hasMoneyCurrencyCode(fancyCurrency) ? fancyCurrency : brand?.currency;
+      const minimumCardCharge = readNumericId(readFancyBlock(doc, "minimumCardCharge"));
 
       // combosSelection / membershipSelection: SOLO lo que aplica a esta clase
       // (o el catalogo de la sede si no hay meeting). Es la misma fuente que
@@ -1923,12 +1930,12 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         locationSlug: payload.locationSlug,
         meetingId: payload.meetingId != null ? Number(payload.meetingId) : undefined,
         currency: {
-          ...(resolveMoneyCurrency(currencyRaw) ?? brand?.currency ?? {
+          ...(studioCurrency ?? fancyCurrency ?? {
             prefix: "$",
             suffix: "",
             code: "",
           }),
-          locale: currencyRaw?.locale || doc.documentElement.lang || undefined,
+          locale: fancyCurrency?.locale || studioCurrency?.locale || doc.documentElement.lang || undefined,
         },
         paymentMethods,
         termsConditionsLink: brand?.termsConditionsLink ?? null,
@@ -1939,7 +1946,8 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
           generateGiftCode: urlGenerateGiftCode,
         }),
         discountCodesEnabled: Boolean(urlCheckDiscountCode),
-        canRedeemStoreCredit: canRedeem === "1" || canRedeem === "true",
+        canRedeemStoreCredit: hasMoneyCurrencyCode(studioCurrency) && (canRedeem === "1" || canRedeem === "true"),
+        ...(minimumCardCharge != null && minimumCardCharge > 0 ? { minimumCardCharge } : {}),
         storeCreditBalance: readNumericId(userBlock?.total_store_credit) ?? 0,
         combos: validCombos,
         memberships: validMemberships,

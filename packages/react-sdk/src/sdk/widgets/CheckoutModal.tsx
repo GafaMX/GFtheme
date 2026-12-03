@@ -1,5 +1,5 @@
 import { findIneligibleLines, isEligibilityRejection } from "../cart/eligibility";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type {
   CartLineType,
@@ -73,10 +73,12 @@ import {
   preferShortGeneratedCode,
 } from "../cart/giftCard";
 import { gafaFitProductType } from "../cart/gafaFitCart";
-import { resolveMoneyCurrency } from "../cart/money";
+import { hasMoneyCurrencyCode, resolveMoneyCurrency } from "../cart/money";
 import {
+  adjustStoreCreditForMinimum,
   formatStoreCreditMoney,
   maxStoreCredit,
+  minimumCardCharge,
   roundMoney,
   storeCreditCopy,
   storeCreditNumberFormat,
@@ -272,6 +274,10 @@ function purchaseRuleMessage(err: unknown): string {
  * el catalogo trae SOLO los paquetes/membresias que esa clase acepta
  * (combosSelection/membershipSelection del create-form-template).
  */
+function purchaseRequestReference(): string {
+  return globalThis.crypto?.randomUUID?.() ?? `purchase-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 export function CheckoutModal({
   client,
   captcha,
@@ -364,7 +370,12 @@ export function CheckoutModal({
   // El formulario del proveedor vive fuera de React. Sin el listo, "Pagar"
   // no cobra; si solo faltan los términos, el botón sí responde.
   const [paymentReady, setPaymentReady] = useState(false);
-  const [paying, setPaying] = useState(false);
+  const [paying, setPayingState] = useState(false);
+  const payingRef = useRef(false);
+  const setPaying = useCallback((value: boolean) => {
+    payingRef.current = value;
+    setPayingState(value);
+  }, []);
   /** Membresía: como v1, guardar tarjeta + renovar van ON y ocultos. */
   const [saveCard, setSaveCard] = useState(true);
   const [autoRenew, setAutoRenew] = useState(true);
@@ -401,11 +412,9 @@ export function CheckoutModal({
       return false;
     }
   }
-  const pendingRegisterRef = useRef<{
-    paymentData: unknown;
-    recurring: boolean;
-    subscriptionId: string | number | null;
-  } | null>(null);
+  const pendingRegisterRef = useRef<(() => Promise<void>) | null>(null);
+  const hostedCreditRequestRef = useRef<{ token: string; reference: string } | null>(null);
+  const hostedCreditLockRef = useRef(false);
   const hostedPendingRef = useRef<{
     checkoutToken: string;
     purchaseId: number;
@@ -560,7 +569,6 @@ export function CheckoutModal({
 
   const config = configQuery.data;
   const hasTerms = Boolean(config?.termsConditionsLink);
-  const storeCreditEnabled = config?.canRedeemStoreCredit === true;
 
   const relevantLines = classAttached
     ? lines.filter((line) => !brandSlug || line.brandSlug === brandSlug)
@@ -642,18 +650,19 @@ export function CheckoutModal({
     return null;
   }, [combos, memberships, products]);
   const brandCurrency = brandsQuery.data?.find((brand) => brand.slug === brandSlug)?.currency;
+  const studioCurrency = hasMoneyCurrencyCode(config?.currency) ? config.currency : brandCurrency;
+  const storeCreditEnabled = config?.canRedeemStoreCredit === true && hasMoneyCurrencyCode(studioCurrency);
   const currency: CheckoutConfig["currency"] =
-    (config?.currency?.code ? config.currency : undefined) ?? brandCurrency ?? catalogCurrency ??
+    studioCurrency ?? catalogCurrency ?? config?.currency ??
     { prefix: "$", suffix: "", code: "" };
   const creditCopy = storeCreditCopy(language ?? currency.locale);
   const creditFormatter = useMemo(
     () => storeCreditNumberFormat(currency, language),
     [currency.code, currency.locale, language],
   );
+  const moneyWithDecimals = (amount: number) => formatStoreCreditMoney(amount, currency, creditFormatter);
   const checkoutMoney = (amount: number) =>
-    storeCreditEnabled
-      ? formatStoreCreditMoney(amount, currency, creditFormatter)
-      : formatMoney(amount, currency.prefix, "");
+    storeCreditEnabled ? moneyWithDecimals(amount) : formatMoney(amount, currency.prefix, "");
 
   // Se prefija UNA vez por (clase, N). Si cambia N se vuelve a ajustar; si el
   // usuario mueve la cantidad a mano después, se respeta.
@@ -826,24 +835,36 @@ export function CheckoutModal({
   const totalBeforeCredit = Math.max(0, roundMoney(subtotal - discountAmount));
   const creditBalance = Math.max(0, config?.storeCreditBalance ?? 0);
   const creditMax = storeCreditEnabled ? maxStoreCredit(creditBalance, totalBeforeCredit) : 0;
-  const usedStoreCredit = Math.min(requestedStoreCredit, creditMax);
+  const cappedCredit = Math.min(requestedStoreCredit, creditMax);
+  const cardMinimum = selectedMethod?.slug === "paypal" ? 0 : minimumCardCharge(currency.code, config?.minimumCardCharge);
+  const adjustedCredit = adjustStoreCreditForMinimum(cappedCredit, totalBeforeCredit, cardMinimum);
+  const enrollmentTotal = roundMoney(enrollmentLine ? enrollmentLine.price * enrollmentLine.amount : 0);
+  const membershipBeforeCredit = roundMoney(cartSubtotal(chargeLines) - discountAmount);
+  const splitEnrollment = Boolean(enrollmentConfig) && enrollmentTotal > 0 && totalBeforeCredit > adjustedCredit &&
+    (adjustedCredit === 0 || membershipBeforeCredit > 0);
+  // La matrícula se cobra por separado. Aplicamos crédito allí primero y
+  // trasladamos el excedente al otro cobro si ambos pueden alcanzar el mínimo.
+  const enrollmentCandidate = splitEnrollment ? Math.min(adjustedCredit, enrollmentTotal) : 0;
+  const enrollmentCredit = adjustStoreCreditForMinimum(enrollmentCandidate, enrollmentTotal, cardMinimum);
+  const maxMembershipCredit = Math.max(0, roundMoney(membershipBeforeCredit - cardMinimum));
+  const creditForCharge = enrollmentCredit < enrollmentCandidate
+    ? Math.min(roundMoney(adjustedCredit - enrollmentCredit), maxMembershipCredit)
+    : roundMoney(adjustedCredit - enrollmentCredit);
+  const usedStoreCredit = roundMoney(enrollmentCredit + creditForCharge);
   const expectedTotal = roundMoney(totalBeforeCredit - usedStoreCredit);
+  const creditBelowMinimum = cappedCredit > 0 && expectedTotal > 0 && totalBeforeCredit < cardMinimum;
+  const minimumNotice = usedStoreCredit < cappedCredit
+    ? (creditBelowMinimum ? creditCopy.belowCardMinimum : creditCopy.minimumAdjusted)(moneyWithDecimals(cardMinimum))
+    : undefined;
   const creditPaymentKey = JSON.stringify([
-    brandSlug, locationSlug, purchaseKey, selectedMethodId, subtotal, discountAmount,
+    brandSlug, locationSlug, purchaseKey, selectedMethodId, currency.code, subtotal, discountAmount,
     discountStatus === "ok" ? discountCode.trim() : null, resolvedGiftCode(), usedStoreCredit,
   ]);
   const creditTotalDiffers = usedStoreCredit > 0 && serverCreditTotal?.key === creditPaymentKey;
   const total = creditTotalDiffers ? serverCreditTotal.total : expectedTotal;
   const hostedStripe = selectedMethod?.slug === "stripe" && usedStoreCredit === 0;
-  const enrollmentTotal = roundMoney(enrollmentLine ? enrollmentLine.price * enrollmentLine.amount : 0);
-  const splitEnrollment = Boolean(enrollmentConfig) && enrollmentTotal > 0 && expectedTotal > 0 &&
-    (usedStoreCredit === 0 || roundMoney(cartSubtotal(chargeLines) - discountAmount) > 0);
-  // La matrícula se cobra por separado. Consumir allí primero deja saldo en
-  // el primer cobro cuando hay que guardar la tarjeta para el segundo.
-  const enrollmentCredit = splitEnrollment ? Math.min(usedStoreCredit, enrollmentTotal) : 0;
-  const creditForCharge = roundMoney(usedStoreCredit - enrollmentCredit);
   const membershipExpectedTotal = splitEnrollment
-    ? Math.max(0, roundMoney(cartSubtotal(chargeLines) - discountAmount - creditForCharge))
+    ? Math.max(0, roundMoney(membershipBeforeCredit - creditForCharge))
     : expectedTotal;
   const providerLines = usedStoreCredit > 0 && !splitEnrollment ? relevantLines : chargeLines;
   const isFreeTotal = relevantLines.length > 0 && total <= 0;
@@ -856,8 +877,8 @@ export function CheckoutModal({
   const creditPaymentKeyRef = useRef(creditPaymentKey);
   creditPaymentKeyRef.current = creditPaymentKey;
   useEffect(() => {
-    if (usedStoreCredit !== requestedStoreCredit) setRequestedStoreCredit(usedStoreCredit);
-  }, [requestedStoreCredit, usedStoreCredit]);
+    if (cappedCredit !== requestedStoreCredit) setRequestedStoreCredit(cappedCredit);
+  }, [requestedStoreCredit, cappedCredit]);
   useEffect(() => {
     setServerCreditTotal((current) => current?.key === creditPaymentKey ? current : undefined);
   }, [creditPaymentKey]);
@@ -867,6 +888,7 @@ export function CheckoutModal({
     Boolean(profileQuery.data) &&
     !waitingOnTerms &&
     !waitingOnGift &&
+    !creditBelowMinimum &&
     !(usedStoreCredit > 0 && discountStatus === "checking") &&
     !creditTotalDiffers &&
     !paying &&
@@ -1041,6 +1063,12 @@ export function CheckoutModal({
 
   function handleThanksAdd(item: CatalogItem, brandForItem?: string) {
     const reservationId = thanks?.reservationId;
+    pendingRegisterRef.current = null;
+    hostedCreditRequestRef.current = null;
+    hostedSettledRef.current = false;
+    chargedRef.current = false;
+    setRegisterOnly(false);
+    setChargeHold(false);
     handleAdd(item, brandForItem);
     if (reservationId) setLinkedReservationId(reservationId);
     stayOnPayRef.current = true;
@@ -1209,7 +1237,13 @@ export function CheckoutModal({
     paymentData: unknown,
     recurring = false,
     subscriptionId: string | number | null = null,
+    retry = false,
+    requestReference = usedStoreCredit > 0 ? purchaseRequestReference() : undefined,
   ) {
+    setPaying(true);
+    if (!retry && (chargedRef.current || requestReference)) {
+      pendingRegisterRef.current = () => completePurchase(paymentData, recurring, subscriptionId, true, requestReference);
+    }
     const profile = profileQuery.data;
     const reservationSnapshot = reservation;
     const linesSnapshot = relevantLines;
@@ -1239,6 +1273,7 @@ export function CheckoutModal({
       if (!isFreeTotal && !selectedMethod && !mockPay) {
         throw new Error("No pudimos completar la compra. Recarga e inténtalo de nuevo.");
       }
+      if (retry && requestReference && !splitEnrollment && await recoverRecentPurchase()) return;
 
       const seats = reservationPurchaseSeats(reservation);
       const association = purchaseAssociation({
@@ -1252,6 +1287,7 @@ export function CheckoutModal({
           subscriptionId: string | number | null;
           discountCode: string | null;
           usedStoreCredit: number;
+          requestReference?: string;
           subscribe: boolean;
           setPayment: boolean;
         },
@@ -1276,6 +1312,7 @@ export function CheckoutModal({
           csrfToken: config?.csrfToken ?? null,
           discountCode: extras.discountCode,
           usedStoreCredit: extras.usedStoreCredit || undefined,
+          ...(extras.requestReference ? { requestReference: extras.requestReference } : {}),
           giftCode: resolvedGiftCode(),
           subscribe: extras.subscribe,
           setPayment: extras.setPayment,
@@ -1293,7 +1330,7 @@ export function CheckoutModal({
             subscriptionId,
             recurringPayment: recurring,
           },
-          discountCode: (!registerOnly || usedStoreCredit > 0) && discountStatus === "ok" ? discountCode.trim() : null,
+          discountCode: (!retry || usedStoreCredit > 0) && discountStatus === "ok" ? discountCode.trim() : null,
           membershipStoreCredit: creditForCharge,
           enrollmentStoreCredit: enrollmentCredit,
           saveCard,
@@ -1312,6 +1349,9 @@ export function CheckoutModal({
               subscriptionId: payload.subscriptionId,
               discountCode: payload.discountCode,
               usedStoreCredit: payload.usedStoreCredit ?? 0,
+              requestReference: requestReference
+                ? `${requestReference}-${payload.lines[0] === enrollmentLine ? "enrollment" : "membership"}`
+                : undefined,
               subscribe: payload.subscribe,
               setPayment: payload.setPayment,
             });
@@ -1393,10 +1433,11 @@ export function CheckoutModal({
         reservateSubset(linesSnapshot, {
           paymentData: isFreeTotal ? undefined : paymentData,
           subscriptionId,
-          discountCode: attempt === 0 && (!registerOnly || usedStoreCredit > 0) && discountStatus === "ok"
+          discountCode: attempt === 0 && (!retry || usedStoreCredit > 0) && discountStatus === "ok"
             ? discountCode.trim()
             : null,
           usedStoreCredit,
+          requestReference,
           subscribe: membershipPurchase ? autoRenew : recurring,
           setPayment: membershipPurchase ? saveCard : recurring,
         });
@@ -1432,6 +1473,7 @@ export function CheckoutModal({
             : CHARGED_BUT_NOT_RECORDED,
         );
       } else {
+        if (requestReference) setRegisterOnly(true);
         reportPayError(detail);
       }
     } finally {
@@ -1475,6 +1517,7 @@ export function CheckoutModal({
       void pollHostedStripe();
       return;
     }
+    if (pendingRegisterRef.current) return;
     // Paridad con el fancy v1: `ht.payment_data = e.message` y luego
     // BuySystemStep POSTea a `/reservate` (paymentByCard / paymentByToken).
     hostedSettledRef.current = true;
@@ -1492,11 +1535,6 @@ export function CheckoutModal({
     }
     chargedRef.current = true;
     setChargeHold(true);
-    pendingRegisterRef.current = {
-      paymentData: result.message,
-      recurring,
-      subscriptionId,
-    };
     void completePurchase(result.message, recurring, subscriptionId);
   }
 
@@ -1541,6 +1579,15 @@ export function CheckoutModal({
       return;
     }
 
+    const withCredit = usedStoreCredit > 0;
+    if (withCredit) {
+      if (hostedCreditLockRef.current || hostedSettledRef.current) return;
+      if (hostedPendingRef.current?.payload.checkoutToken === checkoutToken) return;
+      if (hostedCreditRequestRef.current?.token !== checkoutToken) {
+        hostedCreditRequestRef.current = { token: checkoutToken, reference: purchaseRequestReference() };
+      }
+      hostedCreditLockRef.current = true;
+    }
     const payload: InitialPurchasePayload = {
       brandSlug,
       locationSlug,
@@ -1556,6 +1603,7 @@ export function CheckoutModal({
       discountCode: discountStatus === "ok" ? discountCode.trim() : null,
       giftCode: resolvedGiftCode(),
       usedStoreCredit: creditForCharge || undefined,
+      ...(withCredit ? { requestReference: hostedCreditRequestRef.current?.reference } : {}),
       checkoutToken,
       ...reservationPurchaseSeats(reservation),
       subscribe: membershipPurchase ? autoRenew : false,
@@ -1607,6 +1655,7 @@ export function CheckoutModal({
       }
       reportPayError(detail);
     } finally {
+      if (withCredit) hostedCreditLockRef.current = false;
       if (!isStripe) setPaying(false);
     }
   }
@@ -1897,7 +1946,7 @@ export function CheckoutModal({
   ]);
 
   async function proceedToPay() {
-    if (usedStoreCredit > 0 && (creditTotalDiffers || discountStatus === "checking" || waitingOnGift)) return;
+    if (payingRef.current) return;
     if (registerOnly && hostedPendingRef.current?.purchaseId) {
       setPaying(true);
       const pending = hostedPendingRef.current;
@@ -1930,11 +1979,10 @@ export function CheckoutModal({
       return;
     }
     if (registerOnly && pendingRegisterRef.current) {
-      setPaying(true);
-      const pending = pendingRegisterRef.current;
-      await completePurchase(pending.paymentData, pending.recurring, pending.subscriptionId);
+      await pendingRegisterRef.current();
       return;
     }
+    if (creditBelowMinimum || (usedStoreCredit > 0 && (creditTotalDiffers || discountStatus === "checking" || waitingOnGift))) return;
     if (isFreeTotal) {
       setPaying(true);
       try {
@@ -2052,7 +2100,7 @@ export function CheckoutModal({
   }
 
   function handlePayClick() {
-    if (reviewingPurchase || purchaseNotice || creditTotalDiffers) return;
+    if (payingRef.current || reviewingPurchase || purchaseNotice || (!registerOnly && creditTotalDiffers)) return;
     if (!relevantLines.length) {
       reportPayError("Agrega un paquete o membresía para continuar.");
       return;
@@ -2554,8 +2602,10 @@ export function CheckoutModal({
                       key={`${brandSlug}:${config?.userProfileId ?? profileQuery.data?.id}`}
                       balance={creditBalance}
                       max={creditMax}
+                      requested={cappedCredit}
                       amount={usedStoreCredit}
                       total={total}
+                      minimumNotice={minimumNotice}
                       currency={currency}
                       formatter={creditFormatter}
                       copy={creditCopy}
@@ -2773,7 +2823,7 @@ export function CheckoutModal({
             thanks={thanks}
             firstName={profileQuery.data?.firstName}
             currency={currency}
-            formatAmount={storeCreditEnabled ? checkoutMoney : undefined}
+            formatAmount={moneyWithDecimals}
             onClose={onClose}
             crossSellTitle={crossSell?.thanksTitle}
             offers={(offerQuery.data ?? []).filter(
@@ -3539,7 +3589,7 @@ function ThanksPanel({
   } | null;
   firstName?: string;
   currency: { prefix: string; suffix: string };
-  formatAmount?: (value: number) => string;
+  formatAmount: (value: number) => string;
   onClose: () => void;
   crossSellTitle?: string;
   offers?: Array<{ item: CatalogItem; brandSlug?: string }>;
@@ -3603,15 +3653,13 @@ function ThanksPanel({
                 {line.name}
                 {line.amount > 1 ? ` × ${line.amount}` : ""}
               </span>
-              <strong>{formatMoney(line.price * line.amount, currency.prefix, "")}</strong>
+              <strong>{formatAmount(line.price * line.amount)}</strong>
             </li>
           ))}
           <li className="gafa-checkout-thanks__total">
             <span>{isFreeOrder ? "Total" : "Total pagado"}</span>
             <strong>
-              {formatAmount
-                ? [formatAmount(paidTotal), currency.suffix].filter(Boolean).join(" ")
-                : formatMoney(paidTotal, currency.prefix, currency.suffix)}
+              {[formatAmount(paidTotal), currency.suffix].filter(Boolean).join(" ")}
             </strong>
           </li>
         </ul>

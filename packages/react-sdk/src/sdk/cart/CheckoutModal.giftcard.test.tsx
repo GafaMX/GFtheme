@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CheckoutConfig, GafaClient } from "../client/types";
+import type { CheckoutConfig, GafaClient, InitialPurchasePayload } from "../client/types";
 import type { GafaPayIsland, GafaPayWidgetProps } from "../payments/gafaPay";
 import { CheckoutModal } from "../widgets/CheckoutModal";
 import { useCartStore, type CartLine } from "./cartStore";
@@ -297,5 +297,52 @@ describe("CheckoutModal Convertir en GiftCard", () => {
     expect(
       vi.mocked(client2.initialPurchase!).mock.calls.some((call) => call[0].giftCode === "K7M2P9QX"),
     ).toBe(true);
+  });
+
+  it("combina crédito y GiftCard y reutiliza el mismo registro al reintentar", async () => {
+    const reservatePurchase = vi.fn(async (_payload: InitialPurchasePayload) => ({ purchaseId: 88 }))
+      .mockRejectedValueOnce(new Error("Timeout"));
+    const previewPurchase = vi.fn(async (_payload: InitialPurchasePayload) => undefined);
+    renderPay(mockClient({
+      getCheckoutConfig: async () => ({ ...checkoutConfig(), canRedeemStoreCredit: true, storeCreditBalance: 50 }),
+      generateGiftCode: vi.fn(async () => "K7M2P9QX"),
+      previewPurchase,
+      reservatePurchase,
+    }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Usar mi crédito en tienda" }));
+    fireEvent.click(screen.getByRole("button", { name: /convertir en giftcard/i }));
+    await screen.findByText(/código válido/i);
+    await waitUntilPayReady();
+
+    const confirm = vi.fn(() => {
+      const result = { message: { stripeToken: "tok_visa" } };
+      lastProps?.onGafaPaySuccessAction(result);
+      lastProps?.onGafaPaySuccessAction(result);
+    });
+    window._handleStripePayment = confirm;
+    const pay = payButton();
+    act(() => {
+      fireEvent.click(pay);
+      fireEvent.click(pay);
+    });
+    const retry = await screen.findByRole("button", { name: "Registrar compra" });
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(reservatePurchase).toHaveBeenCalledOnce();
+    expect(previewPurchase.mock.calls.filter(([payload]) => payload.usedStoreCredit)).toHaveLength(1);
+    expect(reservatePurchase.mock.calls[0][0]).toMatchObject({
+      giftCode: "K7M2P9QX",
+      usedStoreCredit: 50,
+      paymentData: { stripeToken: "tok_visa" },
+      requestReference: expect.any(String),
+    });
+
+    act(() => {
+      fireEvent.click(retry);
+      fireEvent.click(retry);
+    });
+    await screen.findByText(/gracias por tu compra/i);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(reservatePurchase).toHaveBeenCalledTimes(2);
+    expect(reservatePurchase.mock.calls[1][0]).toEqual(reservatePurchase.mock.calls[0][0]);
   });
 });

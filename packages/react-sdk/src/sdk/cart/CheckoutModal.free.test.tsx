@@ -46,7 +46,7 @@ function checkoutConfig(overrides: Partial<CheckoutConfig> = {}): CheckoutConfig
   return {
     brandSlug: "fitspin",
     locationSlug: "polanco",
-    currency: { prefix: "$", suffix: "MXN", code: "MXN" },
+    currency: { prefix: "$", suffix: "MXN", code: "MXN", locale: "es-MX" },
     paymentMethods: [{ id: 3, name: "Stripe", slug: "stripe" }],
     giftCardsEnabled: false,
     discountCodesEnabled: true,
@@ -189,7 +189,7 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
     expect(client.initialPurchase).not.toHaveBeenCalled();
     expect(screen.getByText(/gracias por tu compra/i)).toBeTruthy();
     expect(screen.getByText(/pedido quedó registrado/i)).toBeTruthy();
-    expect(screen.getByText(/\$0\s*MXN/)).toBeTruthy();
+    expect(screen.getByText("$0.00 MXN")).toBeTruthy();
   });
 
   it("con total $0 tampoco registra un paquete bloqueado", async () => {
@@ -244,7 +244,7 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
     );
     expect(screen.getByText(/gracias por tu compra/i)).toBeTruthy();
     expect(screen.getByText(/pedido quedó registrado/i)).toBeTruthy();
-    expect(screen.getByText(/\$0\s*MXN/)).toBeTruthy();
+    expect(screen.getByText("$0.00 MXN")).toBeTruthy();
   });
 
   it("habilita crédito antes de las promos y después de las líneas, en la moneda y el idioma del estudio", async () => {
@@ -270,8 +270,8 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
     expect(within(card as HTMLElement).getByText("EUR").getAttribute("aria-hidden")).toBe("true");
     expect(screen.getByRole("button", { name: "Tout utiliser" }).getAttribute("aria-disabled")).toBe("true");
     fireEvent.change(field, { target: { value: "1,200.50" } });
-    fireEvent.blur(field);
     expect(field.value).toBe("275,00");
+    fireEvent.blur(field);
     expect(screen.getByText("Maximum 275,00€").getAttribute("role")).toBe("status");
     fireEvent.change(field, { target: { value: "25.01" } });
     fireEvent.blur(field);
@@ -294,6 +294,8 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
     fireEvent.click(checkbox);
     const field = screen.getByRole("textbox", { name: "Monto a usar" });
     fireEvent.change(field, { target: { value } });
+    expect((field as HTMLInputElement).value).toBe(value === "0" ? "0" : "");
+    expect(screen.queryByText("Crédito en tienda")).toBeNull();
     fireEvent.blur(field);
     expect(checkbox.checked).toBe(false);
     expect(screen.queryByRole("textbox", { name: "Monto a usar" })).toBeNull();
@@ -310,6 +312,43 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
     expect(screen.getByText("Disponible: $0.00")).toBeTruthy();
     expect(screen.getByText("Aún no tienes crédito a favor…")).toBeTruthy();
     expect(screen.queryByRole("textbox", { name: "Monto a usar" })).toBeNull();
+  });
+
+  it("oculta el crédito si no hay moneda de la sede ni de la marca, aunque el catálogo tenga una", async () => {
+    useCartStore.setState({ lines: [paidLine] });
+    const client = mockClient({
+      getCheckoutConfig: async () => checkoutConfig({
+        canRedeemStoreCredit: true,
+        storeCreditBalance: 25,
+        currency: { prefix: "$", suffix: "", code: "" },
+        combos: [{ id: 971, type: "combo", name: "SCULPT", currency: "MXN" }],
+      }),
+    });
+    renderCheckout(client);
+    const cta = await screen.findByRole<HTMLButtonElement>("button", { name: "Pagar $275" });
+    await waitFor(() => expect(cta.disabled).toBe(false));
+    expect(screen.queryByRole("checkbox", { name: "Usar mi crédito en tienda" })).toBeNull();
+  });
+
+  it.each([
+    [{ prefix: "$", suffix: "USD", code: "USD", locale: "en-US" }, 274.51, "274.50", "$0.50", undefined],
+    [{ prefix: "£", suffix: "GBP", code: "GBP", locale: "en-GB" }, 274.71, "274.70", "£0.30", undefined],
+    [{ prefix: "Q", suffix: "GTQ", code: "GTQ", locale: "en-GT" }, 273.51, "273.50", "Q1.50", 1.50],
+  ] as const)("ajusta a la moneda del estudio %j y respeta el mínimo exacto", async (currency, balance, adjusted, charge, override) => {
+    useCartStore.setState({ lines: [paidLine] });
+    renderCheckout(mockClient({
+      getCheckoutConfig: async () => checkoutConfig({
+        currency, canRedeemStoreCredit: true, storeCreditBalance: balance, minimumCardCharge: override,
+      }),
+    }), "en");
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Use my store credit" }));
+    const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Amount to use" });
+    expect(field.value).toBe(adjusted);
+    expect(screen.getByText(`We adjusted your credit so your card is charged at least ${charge}`).getAttribute("role")).toBe("status");
+    expect(screen.getByRole("button", { name: `Pay ${charge}` })).toBeTruthy();
+    fireEvent.change(field, { target: { value: adjusted.slice(0, -1) } });
+    expect(screen.queryByText(/we adjusted your credit/i)).toBeNull();
+    expect(screen.getByRole("button", { name: `Pay ${charge}` })).toBeTruthy();
   });
 
   it("limita el crédito al saldo y lo reduce en silencio cuando cambian el descuento y el carrito", async () => {
@@ -358,25 +397,28 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
   it("valida el crédito y cobra el resto exacto con GafaPay legado antes de registrar", async () => {
     useCartStore.setState({ lines: [{ ...paidLine, amount: 3 }] });
     const client = mockClient({
-      getCheckoutConfig: async () => checkoutConfig({ canRedeemStoreCredit: true, storeCreditBalance: 27.31 }),
+      getCheckoutConfig: async () => checkoutConfig({ canRedeemStoreCredit: true, storeCreditBalance: 815.01 }),
     });
     renderCheckout(client);
     fireEvent.click(await screen.findByRole("checkbox", { name: "Usar mi crédito en tienda" }));
-    const cta = await screen.findByRole<HTMLButtonElement>("button", { name: "Pagar $797.69" });
+    const cta = await screen.findByRole<HTMLButtonElement>("button", { name: "Pagar $10.00" });
+    expect(screen.getByText("Ajustamos tu crédito para que el cargo a tu tarjeta sea de al menos $10.00").getAttribute("role")).toBe("status");
     await waitFor(() => expect(cta.disabled).toBe(false));
     const legacyMount = mocks.mountGafaPayWidget.mock.lastCall!;
     expect(legacyMount[4]).toEqual({ legacy: true });
     const props: GafaPayWidgetProps = legacyMount[3];
-    expect(props.order.lineItems.reduce((sum, line) => sum + Math.round(line.unitPrice * 100) * line.quantity, 0))
-      .toBe(79769);
+    expect(props.order.lineItems).toEqual([
+      expect.objectContaining({ quantity: 2, unitPrice: 3.33, totalPrice: 6.66 }),
+      expect.objectContaining({ quantity: 1, unitPrice: 3.34, totalPrice: 3.34 }),
+    ]);
     const confirm = vi.fn(() => {
-      expect(client.previewPurchase).toHaveBeenLastCalledWith(expect.objectContaining({ usedStoreCredit: 27.31 }));
+      expect(client.previewPurchase).toHaveBeenLastCalledWith(expect.objectContaining({ usedStoreCredit: 815 }));
       props.onGafaPaySuccessAction?.({ message: { token: "charged" } });
     });
     vi.stubGlobal("_handleStripePayment", confirm);
     fireEvent.click(cta);
     await waitFor(() => expect(client.reservatePurchase).toHaveBeenCalledWith(expect.objectContaining({
-      usedStoreCredit: 27.31,
+      usedStoreCredit: 815,
       paymentData: { token: "charged" },
     })));
     expect(confirm).toHaveBeenCalledOnce();
@@ -413,6 +455,7 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
     await waitFor(() => expect(cta.disabled).toBe(false));
     fireEvent.click(cta);
     expect(await screen.findByText("El total que confirmó el estudio es $5.00. Revisa tu pedido.")).toBeTruthy();
+    expect(within(document.querySelector<HTMLElement>(".gafa-checkout-thanks__lines")!).getByText("$275.00")).toBeTruthy();
     expect(document.querySelector(".gafa-checkout-thanks__total strong")?.textContent?.trim()).toBe("$5.00 MXN");
     expect(client.reservatePurchase).toHaveBeenCalledOnce();
   });

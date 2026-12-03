@@ -26,6 +26,10 @@ export function prefixForCurrencyCode(code: string): string {
   return PREFIX_BY_CODE[normalized] ?? `${normalized} `;
 }
 
+export function hasMoneyCurrencyCode(currency?: MoneyCurrency | null): currency is MoneyCurrency {
+  return /^[A-Z]{3}$/i.test(currency?.code ?? "");
+}
+
 export function resolveMoneyCurrency(raw: unknown): MoneyCurrency | null {
   if (raw == null || raw === "") return null;
 
@@ -59,9 +63,10 @@ export function resolveMoneyCurrency(raw: unknown): MoneyCurrency | null {
     const suffix =
       typeof rec.sufijo === "string" && rec.sufijo.trim() ? rec.sufijo.trim() : code;
     return {
-      prefix: prefix || prefixForCurrencyCode(code || "MXN"),
+      prefix,
       suffix,
-      code: code || "MXN",
+      code,
+      ...(typeof rec.locale === "string" && rec.locale.trim() ? { locale: rec.locale.trim() } : {}),
     };
   }
 

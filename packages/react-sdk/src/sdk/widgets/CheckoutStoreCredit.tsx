@@ -5,8 +5,10 @@ import type { MoneyCurrency } from "../cart/money";
 export function CheckoutStoreCredit({
   balance,
   max,
+  requested,
   amount,
   total,
+  minimumNotice,
   currency,
   formatter,
   copy,
@@ -15,8 +17,10 @@ export function CheckoutStoreCredit({
 }: {
   balance: number;
   max: number;
+  requested: number;
   amount: number;
   total: number;
+  minimumNotice?: string;
   currency: MoneyCurrency;
   formatter: Intl.NumberFormat;
   copy: ReturnType<typeof storeCreditCopy>;
@@ -28,10 +32,11 @@ export function CheckoutStoreCredit({
   const maxId = `${fieldId}-max`;
   const [draft, setDraft] = useState<string | null>(null);
   const [showMax, setShowMax] = useState(false);
-  const active = amount > 0;
+  const active = requested > 0 || draft !== null;
+  const displayDraft = draft !== null && !(minimumNotice && parseStoreCredit(draft, formatter) > amount);
   const money = (value: number) => formatStoreCreditMoney(value, currency, formatter);
   const available = `${copy.available}: ${money(balance)}`;
-  const allUsed = amount === max && (draft == null || parseStoreCredit(draft, formatter) >= max);
+  const allUsed = requested === max;
 
   useEffect(() => {
     setDraft(null);
@@ -85,25 +90,22 @@ export function CheckoutStoreCredit({
               autoComplete="off"
               disabled={locked}
               aria-describedby={showMax ? `${hintId} ${maxId}` : hintId}
-              value={draft ?? formatter.format(amount)}
+              value={displayDraft ? draft : formatter.format(amount)}
               onChange={(event) => {
                 const value = event.target.value;
-                const next = parseStoreCredit(value, formatter);
-                setDraft(value);
+                const numericDraft = /^[\d.,\s]*$/.test(value) ? value : "";
+                const next = parseStoreCredit(numericDraft, formatter);
+                setDraft(next > max ? null : numericDraft);
                 setShowMax(next > max);
-                if (next > 0) onChange(Math.min(next, max));
-              }}
-              onBlur={() => {
-                if (draft == null) return;
-                const next = parseStoreCredit(draft, formatter);
-                setDraft(null);
                 onChange(Math.min(next, max));
               }}
+              onBlur={() => setDraft(null)}
             />
             <span aria-hidden="true">{currency.suffix || currency.code}</span>
           </div>
           <p id={hintId}>{available} · {total > 0 ? copy.payWithCard(money(total)) : copy.coversOrder}</p>
           {showMax ? <p id={maxId} role="status">{copy.max(money(max))}</p> : null}
+          {minimumNotice ? <p role="status">{minimumNotice}</p> : null}
         </div>
       ) : (
         <div className="gafa-checkout-credit__body">
