@@ -115,6 +115,7 @@ import {
 import { runSplitEnrollmentCheckout } from "../cart/enrollmentCheckout";
 import { chargeEnrollmentWithSavedCard, enrollmentLineItems } from "../payments/enrollmentCharge";
 import { CloseIcon } from "./sdkIcons";
+import { CheckoutPurchaseNotice } from "./CheckoutPurchaseNotice";
 import { CheckoutStoreCredit } from "./CheckoutStoreCredit";
 
 /**
@@ -125,7 +126,7 @@ export const PAYPAL_CLOSE_HOLD_MS = 8_000;
 
 /** GafaPay ya cobró; reintentar "Pagar" haría un segundo cargo. */
 export const CHARGED_BUT_NOT_RECORDED =
-  "Tu tarjeta ya fue cobrada, pero Buq no registró la compra. No vuelvas a pagar. Pulsa «Registrar compra» para reintentar el registro sin otro cargo.";
+  "Tu tarjeta ya fue cobrada, pero Buq no registró la compra. No vuelvas a pagar. Pulsa «Registrar compra» para reintentar el registro.";
 
 function stagingPayWarning(): string | null {
   if (typeof window === "undefined") return null;
@@ -393,6 +394,7 @@ export function CheckoutModal({
   const chargedRef = useRef(false);
   const payActionRef = useRef(false);
   const creditAttemptRef = useRef<CreditAttempt | null>(null);
+  const [invalidCreditShopper, setInvalidCreditShopper] = useState<string>();
   const [pendingCredit, setPendingCredit] = useState<{
     part: CreditPurchasePart;
     reference: string;
@@ -467,9 +469,8 @@ export function CheckoutModal({
     const outcome = await attempt.recover(part);
     if (outcome === "confirmed") return;
     const reference = creditRequestReference(attempt, part);
-    const charged = cardCharged && outcome === "unconfirmed";
-    setPendingCredit({ part, reference, charged });
-    if (charged && report) reportCheckoutChargedNotRegistered(reference, part);
+    setPendingCredit({ part, reference, charged: cardCharged });
+    if (cardCharged && outcome === "unconfirmed" && report) reportCheckoutChargedNotRegistered(reference, part);
   }
 
   function settleUnconfirmedCreditPayment(): boolean {
@@ -912,6 +913,7 @@ export function CheckoutModal({
   const creditShopper = JSON.stringify([brandSlug, config?.userProfileId ?? profileQuery.data?.id, studioCurrency?.code]);
   const requestedStoreCredit = storeCredit?.shopper === creditShopper ? storeCredit.amount : 0;
   const requestedCredit = Math.min(requestedStoreCredit, creditMax);
+  const invalidCreditInput = creditMax > 0 && invalidCreditShopper === creditShopper;
   const cardMinimum = minimumCardCharge(creditCurrency.code.toUpperCase(), config?.minimumCardCharge);
   const enrollmentTotal = roundMoney(enrollmentLine ? enrollmentLine.price * enrollmentLine.amount : 0);
   const membershipBeforeCredit = Math.max(0, roundMoney(cartSubtotal(chargeLines) - discountAmount));
@@ -928,7 +930,7 @@ export function CheckoutModal({
   const checkoutMoney = (amount: number) => usedStoreCredit > 0 ? creditMoney(amount) : formatMoney(amount, currency.prefix, "");
   const belowCardMinimum = requestedCredit > 0 && expectedTotal > 0 && expectedTotal < cardMinimum;
   const minimumNotice = belowCardMinimum
-    ? creditCopy.belowMinimum(creditMoney(cardMinimum))
+    ? creditCopy.belowCardMinimum(creditMoney(cardMinimum))
     : usedStoreCredit < requestedCredit ? creditCopy.minimum(creditMoney(cardMinimum)) : undefined;
   // The legacy hosted flow creates a purchase before the provider confirms payment.
   const needsDirectMethod = usedStoreCredit > 0 && expectedTotal > 0 && selectedMethod?.slug === "recurrente";
@@ -961,6 +963,10 @@ export function CheckoutModal({
     setServerCreditTotal((current) => current?.key === creditPaymentKey ? current : undefined);
   }, [creditPaymentKey]);
 
+  useEffect(() => {
+    if (!storeCreditEnabled || step !== "pay" || creditMax <= 0) setInvalidCreditShopper(undefined);
+  }, [storeCreditEnabled, step, creditMax]);
+
   const canPay =
     relevantLines.length > 0 &&
     Boolean(profileQuery.data) &&
@@ -968,6 +974,7 @@ export function CheckoutModal({
     !waitingOnGift &&
     !(usedStoreCredit > 0 && discountStatus === "checking") &&
     !creditTotalDiffers &&
+    !invalidCreditInput &&
     !belowCardMinimum &&
     !needsDirectMethod &&
     !paying &&
@@ -1951,7 +1958,7 @@ export function CheckoutModal({
         return;
       }
       if (attempt?.confirm || attempt?.settlementStarted) return;
-      if (belowCardMinimum || needsDirectMethod || creditTotalDiffers || waitingOnGift ||
+      if (invalidCreditInput || belowCardMinimum || needsDirectMethod || creditTotalDiffers || waitingOnGift ||
           (usedStoreCredit > 0 && discountStatus === "checking")) return;
       if (usedStoreCredit > 0 && attempt?.key !== creditPaymentKey) {
         creditAttemptRef.current = {
@@ -2417,11 +2424,12 @@ export function CheckoutModal({
                   ) : null}
                 </>
               ) : pendingCredit ? (
-                <p className="gafa-sdk-state gafa-sdk-state--error" role="status">
-                  {pendingCredit.charged
-                    ? creditCopy.chargedNotRegistered(pendingCredit.reference)
-                    : creditCopy.pendingPurchase(pendingCredit.reference)}
-                </p>
+                <CheckoutPurchaseNotice
+                  key={pendingCredit.reference}
+                  reference={pendingCredit.reference}
+                  charged={pendingCredit.charged}
+                  copy={creditCopy}
+                />
               ) : creditTotalDiffers ? (
                 <p className="gafa-sdk-state gafa-sdk-state--error" role="alert">
                   {creditCopy.totalChanged(checkoutMoney(total))}
@@ -2481,8 +2489,9 @@ export function CheckoutModal({
                   }}
                   onReadyChange={setPaymentReady}
                   paypalBusy={selectedMethod?.slug === "paypal" && paying}
-                  paypalLocked={selectedMethod?.slug === "paypal" && waitingOnTerms}
+                  paypalLocked={selectedMethod?.slug === "paypal" && (waitingOnTerms || invalidCreditInput)}
                   onPaypalLockedClick={() => {
+                    if (invalidCreditInput) return;
                     setTermsPromptOpen(true);
                     setTermsAttention(true);
                   }}
@@ -2524,8 +2533,10 @@ export function CheckoutModal({
                             : checkoutCopy.pay(checkoutMoney(total)),
                           busyLabel: "Esperando el pago…",
                           busy: paying,
+                          recovery: registerOnly,
                           disabled:
                             paying ||
+                            invalidCreditInput ||
                             relevantLines.length === 0 ||
                             (!registerOnly && !waitingOnTerms && !canPay),
                           onClick: handlePayClick,
@@ -2665,7 +2676,9 @@ export function CheckoutModal({
                       formatter={creditFormatter}
                       copy={creditCopy}
                       locked={creditLocked}
+                      invalid={invalidCreditInput}
                       onChange={(amount) => setStoreCredit({ shopper: creditShopper, amount })}
+                      onInvalidChange={(invalid) => setInvalidCreditShopper(invalid ? creditShopper : undefined)}
                     />
                   ) : null}
                   {config?.discountCodesEnabled !== false && client.checkDiscountCode ? (
@@ -2824,9 +2837,11 @@ export function CheckoutModal({
                 >
                   <button
                     className="gafa-sdk-button gafa-checkout__cta"
+                    data-recovery={pendingCredit || registerOnly ? "true" : undefined}
                     type="button"
                     disabled={
                       paying ||
+                      (!pendingCredit && !registerOnly && invalidCreditInput) ||
                       creditTotalDiffers ||
                       reviewingPurchase ||
                       relevantLines.length === 0 ||
@@ -2854,7 +2869,7 @@ export function CheckoutModal({
                             ? checkoutCopy.confirm
                             : checkoutCopy.pay(checkoutMoney(total))}
                   </button>
-                  {!isFreeTotal && selectedMethod?.slug === "paypal" && usedStoreCredit === 0 ? (
+                  {!isFreeTotal && selectedMethod?.slug === "paypal" && usedStoreCredit === 0 && !invalidCreditInput ? (
                     <div id={PAYPAL_CTA_HIT_ID} className="gafa-checkout__paypal-hit" aria-hidden="true" />
                   ) : null}
                 </div>
@@ -3110,6 +3125,7 @@ function PayPanel({
     label: string;
     busyLabel: string;
     busy: boolean;
+    recovery: boolean;
     disabled: boolean;
     onClick: () => void;
   };
@@ -3420,6 +3436,7 @@ function PayPanel({
             {payCta ? (
               <button
                 className="gafa-sdk-button gafa-checkout__cta"
+                data-recovery={payCta.recovery ? "true" : undefined}
                 type="button"
                 disabled={payCta.disabled}
                 onClick={payCta.onClick}

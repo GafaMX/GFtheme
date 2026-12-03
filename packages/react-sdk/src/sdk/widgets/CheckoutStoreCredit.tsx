@@ -13,7 +13,9 @@ export function CheckoutStoreCredit({
   formatter,
   copy,
   locked,
+  invalid,
   onChange,
+  onInvalidChange,
 }: {
   balance: number;
   max: number;
@@ -25,10 +27,13 @@ export function CheckoutStoreCredit({
   formatter: Intl.NumberFormat;
   copy: ReturnType<typeof storeCreditCopy>;
   locked: boolean;
+  invalid: boolean;
   onChange: (amount: number) => void;
+  onInvalidChange: (invalid: boolean) => void;
 }) {
   const fieldId = useId();
   const hintId = `${fieldId}-hint`;
+  const invalidId = `${fieldId}-invalid`;
   const maxId = `${fieldId}-max`;
   const [draft, setDraft] = useState<string | null>(null);
   const [showMax, setShowMax] = useState(false);
@@ -36,13 +41,19 @@ export function CheckoutStoreCredit({
   const showField = active || draft !== null;
   const money = (value: number) => formatStoreCreditMoney(value, currency, formatter);
   const available = `${copy.available}: ${money(balance)}`;
-  const allUsed = requested === max;
+  const allUsed = requested === max && !invalid;
   const minimumId = `${fieldId}-minimum`;
 
   useEffect(() => {
+    setDraft((current) => max > 0 && current !== null && !parseStoreCredit(current, formatter) ? current : null);
+    setShowMax(false);
+  }, [max, formatter]);
+
+  function clearDraft() {
     setDraft(null);
     setShowMax(false);
-  }, [max]);
+    onInvalidChange(false);
+  }
 
   return (
     <div className="gafa-checkout-credit" data-active={active} data-disabled={max <= 0}>
@@ -53,8 +64,7 @@ export function CheckoutStoreCredit({
           checked={active}
           disabled={max <= 0 || locked}
           onChange={(event) => {
-            setDraft(null);
-            setShowMax(false);
+            clearDraft();
             onChange(event.target.checked ? max : 0);
           }}
         />
@@ -74,39 +84,44 @@ export function CheckoutStoreCredit({
               onPointerDown={(event) => event.preventDefault()}
               onClick={() => {
                 if (allUsed || locked) return;
-                setDraft(null);
-                setShowMax(false);
+                clearDraft();
                 onChange(max);
               }}
             >
               {copy.useAll}
             </button>
           </div>
-          <div className="gafa-checkout-credit__field">
+          <div className="gafa-checkout-credit__field" data-invalid={invalid || undefined}>
             <span aria-hidden="true">{currency.prefix}</span>
             <input
               id={fieldId}
               type="text"
               inputMode="decimal"
               autoComplete="off"
-              disabled={locked}
-              aria-describedby={[hintId, showMax && maxId, minimumNotice && minimumId].filter(Boolean).join(" ")}
-              value={requested === amount && draft !== null ? draft : formatter.format(amount)}
+              disabled={locked || max <= 0}
+              aria-invalid={invalid || undefined}
+              aria-describedby={[hintId, invalid && invalidId, showMax && maxId, minimumNotice && minimumId].filter(Boolean).join(" ")}
+              value={draft !== null && (invalid || requested === amount) ? draft : formatter.format(amount)}
               onChange={(event) => {
                 const value = event.target.value;
                 const parsed = parseStoreCredit(value, formatter);
-                const next = /^[.,]$/.test(value) ? 0 : parsed?.amount;
-                const aboveMax = next !== undefined && next > max;
-                // Keep an empty/zero draft editable, and remove invalid text immediately.
-                setDraft(aboveMax || (next === undefined && value !== "") ? null : parsed?.display ?? value);
+                onInvalidChange(!parsed);
+                if (!parsed) {
+                  setDraft(value);
+                  setShowMax(false);
+                  return;
+                }
+                const aboveMax = parsed.amount > max;
+                setDraft(aboveMax || parsed.amount === 0 ? null : parsed.display ?? value);
                 setShowMax(aboveMax);
-                onChange(aboveMax ? max : next ?? 0);
+                onChange(aboveMax ? max : parsed.amount);
               }}
-              onBlur={() => setDraft(null)}
+              onBlur={() => { if (!invalid) setDraft(null); }}
             />
             <span aria-hidden="true">{currency.suffix || currency.code}</span>
           </div>
           <p id={hintId}>{available} · {total > 0 ? copy.payWithCard(money(total)) : copy.coversOrder}</p>
+          {invalid ? <p id={invalidId} className="gafa-checkout-credit__error" role="alert">{copy.invalidAmount(formatter.format(1234.5))}</p> : null}
           {showMax ? <p id={maxId} role="status">{copy.max(money(max))}</p> : null}
           {minimumNotice ? <p id={minimumId} role="status">{minimumNotice}</p> : null}
         </div>

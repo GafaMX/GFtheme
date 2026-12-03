@@ -425,7 +425,9 @@ describe("CheckoutModal matrícula", () => {
     expect(fee.purchaseAttemptReference).toMatch(/:enrollment$/);
     expect(chargeEnrollmentFee).not.toHaveBeenCalled();
     const warning = screen.getByText(/No pudimos confirmar tu compra\. Revisa tu historial de compras o contacta al estudio antes de intentarlo de nuevo\./);
-    expect(warning.textContent).toContain(fee.purchaseAttemptReference);
+    expect(warning).toBeTruthy();
+    expect(screen.getByText(fee.purchaseAttemptReference!.slice(0, 8))).toBeTruthy();
+    expect(document.body.textContent).not.toContain(fee.purchaseAttemptReference);
     fireEvent.click(check);
     await waitFor(() => expect(history).toHaveBeenCalledTimes(4));
     expect(client.reservatePurchase).toHaveBeenCalledTimes(2);
@@ -439,7 +441,8 @@ describe("CheckoutModal matrícula", () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: "Usar mi crédito en tienda" }));
     fireEvent.click(await screen.findByRole("button", { name: /pagar 95[.,]00€/i }));
     const check = await screen.findByRole("button", { name: "Revisar compra" });
-    expect(screen.getByText(/No pudimos confirmar tu compra/).textContent).toMatch(/:enrollment/);
+    expect(screen.getByText(/No pudimos confirmar tu compra/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copiar" })).toBeTruthy();
     expect(history).toHaveBeenCalledTimes(3);
     fireEvent.click(check);
     await waitFor(() => expect(history).toHaveBeenCalledTimes(4));
@@ -468,7 +471,8 @@ describe("CheckoutModal matrícula", () => {
     expect(payload.usedStoreCredit).toBe(5);
     expect(payload.purchaseAttemptReference).toMatch(/:membership$/);
     const warning = screen.getByText(/El cargo a tu tarjeta se realizó/);
-    expect(warning.textContent).toContain(payload.purchaseAttemptReference);
+    expect(screen.getByText(payload.purchaseAttemptReference!.slice(0, 8))).toBeTruthy();
+    expect(document.body.textContent).not.toContain(payload.purchaseAttemptReference);
     expect(warning.textContent).toContain("complete el registro");
     expect(captureException).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ name: "GafaSdkCheckoutChargedNotRegistered" }),
@@ -477,6 +481,8 @@ describe("CheckoutModal matrícula", () => {
     fireEvent.click(check);
     await waitFor(() => expect(history).toHaveBeenCalledTimes(4));
     expect(captureException).toHaveBeenCalledOnce();
+    expect(check.getAttribute("data-recovery")).toBe("true");
+    expect(screen.getByText("No vuelvas a pagar; ya recibimos tu cobro.").tagName).toBe("STRONG");
     expect(client.reservatePurchase).toHaveBeenCalledOnce();
   });
 
@@ -499,7 +505,8 @@ describe("CheckoutModal matrícula", () => {
       const check = await screen.findByRole("button", { name: "Revisar compra" });
       const fee = vi.mocked(client.reservatePurchase!).mock.calls[1][0];
       expect(fee.usedStoreCredit).toBe(20);
-      expect(screen.getByText(/El cargo a tu tarjeta se realizó/).textContent).toContain(fee.purchaseAttemptReference);
+      expect(screen.getByText(/El cargo a tu tarjeta se realizó/)).toBeTruthy();
+      expect(screen.getByText(fee.purchaseAttemptReference!.slice(0, 8))).toBeTruthy();
       const detail = { request_reference: fee.purchaseAttemptReference, part: "enrollment" };
       expect(consoleError).toHaveBeenCalledWith("[gafa-sdk] Checkout charged but not registered", detail);
       expect(eventListener).toHaveBeenCalledOnce();

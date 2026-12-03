@@ -49,33 +49,37 @@ describe("allocating credit to separate enrollment and membership purchases", ()
 
 describe("store credit input", () => {
   it.each([
-    ["1,234.56", 1234.56],
-    ["1.234,56", 1234.56],
-    ["1\u202f234,56", 1234.56],
-    ["25,01", 25.01],
-    ["25.01", 25.01],
-    [".5", 0.5],
-    ["0", 0],
-    ["", undefined],
-    ["-2", undefined],
-    ["text", undefined],
-  ])("reads %j as %s", (input, parsed) => {
-    expect(parseStoreCredit(input, new Intl.NumberFormat("en-US"))?.amount).toBe(parsed);
-  });
-
-  it.each([
-    ["es-MX", "1,500", 1500, undefined],
+    ["es-MX", "0.500", 0.5, "0.50"],
+    ["es-ES", "0.500", undefined, undefined],
+    ["en-US", "0.500", 0.5, "0.50"],
+    ["fr-FR", "0.500", undefined, undefined],
     ["es-MX", "1.500", 1.5, "1.50"],
     ["es-ES", "1.500", 1500, undefined],
-    ["es-ES", "1,500", 1.5, "1,50"],
-    ["en-US", "1,500", 1500, undefined],
-    ["en-US", "1.509", 1.51, "1.51"],
-    ["fr-FR", "1\u202f500", 1500, undefined],
-    ["fr-FR", "1,500", 1.5, "1,50"],
-    ["fr-FR", "1.500", 1.5, "1,50"],
-  ])("resolves %s input %j and shows the parsed decimal when needed", (locale, input, amount, display) => {
+    ["en-US", "1.500", 1.5, "1.50"],
+    ["fr-FR", "1.500", undefined, undefined],
+    ["es-ES", "1.500.000", 1500000, undefined],
+    ["en-US", "1.500.000", undefined, undefined],
+    ["es-MX", "1,500.50", 1500.5, undefined],
+    ["en-US", "1,500.50", 1500.5, undefined],
+    ["es-ES", "1,500.50", undefined, undefined],
+    ["es-ES", "1.500,50", 1500.5, undefined],
+    ["es-MX", "1.500,50", undefined, undefined],
+    ["fr-FR", "1\u202f500,50", 1500.5, undefined],
+    ["fr-FR", "1 500,50", 1500.5, undefined],
+    ["ar-EG", "١٬٥٠٠٫٥٠", 1500.5, undefined],
+    ["es-ES", "0.500.000", undefined, undefined],
+    ["en-US", "0,500", undefined, undefined],
+    ["en-US", "1,50,000", undefined, undefined],
+    ["en-US", "1,500.509", undefined, undefined],
+    ["en-US", "1.509", undefined, undefined],
+    ["es-ES", ",5", 0.5, undefined],
+    ["en-US", ".", undefined, undefined],
+    ["en-US", "0", 0, undefined],
+    ["en-US", "", undefined, undefined],
+    ["en-US", "-2", undefined, undefined],
+    ["en-US", "text", undefined, undefined],
+  ])("resolves %s input %j as %s", (locale, input, amount, display) => {
     const formatter = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    expect(parseStoreCredit(input, formatter)).toEqual({ amount, display });
+    expect(parseStoreCredit(input, formatter)).toEqual(amount === undefined ? undefined : { amount, display });
   });
-
 });

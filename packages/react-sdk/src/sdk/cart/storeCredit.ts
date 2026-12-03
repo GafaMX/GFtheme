@@ -81,20 +81,39 @@ export function parseStoreCredit(value: string, formatter: Intl.NumberFormat): {
   amount: number;
   display?: string;
 } | undefined {
-  const text = value.trim().replace(/\s/g, "");
-  if (!/^(?:\d+(?:[.,]\d{3})*[.,]?\d{0,2}|[.,]\d{1,2})$/.test(text)) return undefined;
-  const decimal = Math.max(text.lastIndexOf(","), text.lastIndexOf("."));
-  const fraction = text.slice(decimal + 1);
-  const singleSeparator = /^\d+([.,])\d{3}$/.exec(text);
-  const grouping = singleSeparator && formatter.formatToParts(1234567).find((part) => part.type === "group")?.value;
-  const roundedDecimal = Boolean(singleSeparator && singleSeparator[1] !== grouping);
-  const amount = decimal < 0 || (fraction.length === 3 && !roundedDecimal)
-    ? Number(text.replace(/[.,]/g, ""))
-    : Number(`${text.slice(0, decimal).replace(/[.,]/g, "")}.${fraction}`);
-  if (!Number.isFinite(amount)) return undefined;
-  if (!roundedDecimal) return { amount };
-  const rounded = roundMoney(amount);
-  return { amount: rounded, display: formatter.format(rounded) };
+  const parts = formatter.formatToParts(123456789.12);
+  const decimal = parts.find((part) => part.type === "decimal")?.value;
+  const group = parts.find((part) => part.type === "group")?.value;
+  if (!decimal) return undefined;
+
+  const localDigits = [...formatter.formatToParts(9876543210)
+    .filter((part) => part.type === "integer").map((part) => part.value).join("")];
+  let text = value.trim().replace(/\p{Nd}/gu, (digit) => {
+    const index = localDigits.indexOf(digit);
+    return index < 0 ? digit : String(9 - index);
+  });
+  if (group && /\s/u.test(group)) text = text.replace(/[ \u00a0\u202f]/gu, group);
+  const [whole, fraction, ...extra] = text.split(decimal);
+  if (extra.length || (!whole && !fraction) || (fraction !== undefined && !/^\d{0,2}0*$/.test(fraction))) {
+    return undefined;
+  }
+
+  const groups = group ? whole.split(group) : [whole];
+  if (groups.length > 1) {
+    const sizes = parts.filter((part) => part.type === "integer").map((part) => part.value.length);
+    const lastSize = sizes[sizes.length - 1];
+    const middleSize = sizes[sizes.length - 2];
+    // Leading zeroes cannot introduce grouped thousands. In es-ES, 0.500
+    // is invalid while 1.500 is a correctly grouped integer.
+    if (!/^[1-9]\d*$/.test(groups[0]) || groups[0].length > middleSize ||
+        groups[groups.length - 1].length !== lastSize ||
+        groups.slice(1, -1).some((chunk) => chunk.length !== middleSize)) return undefined;
+  }
+  if (groups.some((chunk) => !/^\d+$/.test(chunk)) && whole !== "") return undefined;
+
+  const amount = Number(`${groups.join("") || "0"}.${fraction ?? ""}`);
+  if (!Number.isFinite(amount) || !Number.isSafeInteger(Math.round(amount * 100))) return undefined;
+  return { amount, display: fraction && fraction.length > 2 ? formatter.format(amount) : undefined };
 }
 
 const copy = {
@@ -102,13 +121,19 @@ const copy = {
     title: "Usar mi crédito en tienda",
     amount: "Monto a usar",
     useAll: "Usar todo",
+    invalidAmount: (example: string) => `Ingresa un monto con el formato de tu estudio, por ejemplo ${example}.`,
     max: (amount: string) => `Máximo ${amount}`,
     minimum: (amount: string) => `Ajustamos el crédito para respetar el mínimo de ${amount} con tarjeta.`,
-    belowMinimum: (amount: string) => `El pago con tarjeta requiere un mínimo de ${amount}.`,
+    belowCardMinimum: (min: string) => `El total del pedido es menor que el cargo mínimo de ${min}`,
     directPayment: "Elige otro método de pago para usar tu crédito en tienda.",
     checkPurchase: "Revisar compra",
-    pendingPurchase: (reference: string) => `No pudimos confirmar tu compra. Revisa tu historial de compras o contacta al estudio antes de intentarlo de nuevo. Referencia ${reference}.`,
-    chargedNotRegistered: (reference: string) => `El cargo a tu tarjeta se realizó. Contacta al estudio con la referencia ${reference} para que complete el registro de tu compra.`,
+    pendingPurchase: "No pudimos confirmar tu compra. Revisa tu historial de compras o contacta al estudio antes de intentarlo de nuevo.",
+    chargedNotRegistered: "El cargo a tu tarjeta se realizó. Contacta al estudio con la referencia para que complete el registro de tu compra.",
+    alreadyCharged: "No vuelvas a pagar; ya recibimos tu cobro.",
+    reference: "Referencia",
+    copyReference: "Copiar",
+    referenceCopied: "Referencia copiada.",
+    referenceCopyFailed: "No pudimos copiar la referencia. Comparte el código que aparece arriba.",
     available: "Disponible",
     empty: "Aún no tienes crédito a favor…",
     payWithCard: (amount: string) => `Pagas ${amount} con tarjeta`,
@@ -129,13 +154,19 @@ const copy = {
     title: "Use my store credit",
     amount: "Amount to use",
     useAll: "Use all",
+    invalidAmount: (example: string) => `Enter an amount in your studio’s format, for example ${example}.`,
     max: (amount: string) => `Maximum ${amount}`,
     minimum: (amount: string) => `Credit was adjusted to meet the ${amount} card minimum.`,
-    belowMinimum: (amount: string) => `Card payments require a minimum of ${amount}.`,
+    belowCardMinimum: (min: string) => `The order total is below the minimum card charge of ${min}`,
     directPayment: "Choose another payment method to use your store credit.",
     checkPurchase: "Check purchase",
-    pendingPurchase: (reference: string) => `We couldn’t confirm your purchase. Check your purchase history or contact the studio before trying again. Reference ${reference}.`,
-    chargedNotRegistered: (reference: string) => `Your card was charged. Contact the studio with reference ${reference} so they can finish registering your purchase.`,
+    pendingPurchase: "We couldn’t confirm your purchase. Check your purchase history or contact the studio before trying again.",
+    chargedNotRegistered: "Your card was charged. Give the studio this reference so they can finish registering your purchase.",
+    alreadyCharged: "Please don’t pay again. We’ve received your payment.",
+    reference: "Reference",
+    copyReference: "Copy",
+    referenceCopied: "Reference copied.",
+    referenceCopyFailed: "We couldn’t copy the reference. Share the code shown above.",
     available: "Available",
     empty: "You don’t have any store credit yet…",
     payWithCard: (amount: string) => `Pay ${amount} by card`,
@@ -156,13 +187,19 @@ const copy = {
     title: "Utiliser mon crédit boutique",
     amount: "Montant à utiliser",
     useAll: "Tout utiliser",
+    invalidAmount: (example: string) => `Saisissez un montant au format de votre studio, par exemple ${example}.`,
     max: (amount: string) => `Maximum ${amount}`,
     minimum: (amount: string) => `Le crédit a été ajusté pour respecter le minimum de ${amount} par carte.`,
-    belowMinimum: (amount: string) => `Le paiement par carte exige un minimum de ${amount}.`,
+    belowCardMinimum: (min: string) => `Le total de la commande est inférieur au montant minimum de ${min} pour un paiement par carte`,
     directPayment: "Choisissez un autre moyen de paiement pour utiliser votre crédit boutique.",
     checkPurchase: "Vérifier la commande",
-    pendingPurchase: (reference: string) => `Nous n’avons pas pu confirmer votre achat. Consultez votre historique d’achats ou contactez le studio avant de réessayer. Référence ${reference}.`,
-    chargedNotRegistered: (reference: string) => `Votre carte a été débitée. Communiquez la référence ${reference} au studio pour qu’il finalise l’enregistrement de votre achat.`,
+    pendingPurchase: "Nous n’avons pas pu confirmer votre achat. Consultez votre historique d’achats ou contactez le studio avant de réessayer.",
+    chargedNotRegistered: "Votre carte a été débitée. Communiquez cette référence au studio pour qu’il finalise l’enregistrement de votre achat.",
+    alreadyCharged: "Ne payez pas à nouveau. Nous avons reçu votre paiement.",
+    reference: "Référence",
+    copyReference: "Copier",
+    referenceCopied: "Référence copiée.",
+    referenceCopyFailed: "Impossible de copier la référence. Communiquez le code affiché ci-dessus.",
     available: "Disponible",
     empty: "Vous n’avez pas encore de crédit boutique…",
     payWithCard: (amount: string) => `Vous payez ${amount} par carte`,

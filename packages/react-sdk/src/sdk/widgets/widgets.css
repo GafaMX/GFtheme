@@ -7299,6 +7299,15 @@ svg.gafa-acct-qr__image {
   --gafa-field-border: 1px solid var(--gafa-color-primary);
 }
 
+.gafa-checkout-credit__field[data-invalid="true"] {
+  --gafa-field-border: 1px solid var(--gafa-color-danger);
+}
+
+.gafa-checkout-credit__body .gafa-checkout-credit__error {
+  --gafa-fg: var(--gafa-color-danger);
+  color: var(--gafa-color-danger);
+}
+
 .gafa-checkout-credit__field input {
   --gafa-field-bg: transparent;
   --gafa-field-border: 0 solid transparent;
@@ -7605,6 +7614,32 @@ svg.gafa-acct-qr__image {
 
 .gafa-checkout__cta {
   width: 100%;
+}
+
+.gafa-checkout__cta[data-recovery="true"],
+.gafa-checkout-purchase-notice .gafa-checkout-purchase-notice__copy {
+  --gafa-control-min-height: 44px;
+  min-height: 44px;
+}
+
+.gafa-checkout-purchase-notice {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.gafa-checkout-purchase-notice p {
+  margin: 0;
+}
+
+.gafa-checkout-purchase-notice__reference {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.gafa-checkout-purchase-notice .gafa-checkout-purchase-notice__copy {
+  min-width: 44px;
 }
 
 .gafa-checkout__cta-wrap {
