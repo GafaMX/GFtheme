@@ -448,7 +448,6 @@ describe("previewPurchase", () => {
       lines: [{ id: 971, type: "combo" as const, amount: 1 }],
       paymentTypeId: 3,
       usedStoreCredit,
-      purchaseAttemptReference: "attempt-123",
     };
     await expect(client().previewPurchase?.(payload)).resolves.toEqual({ total: 262.49 });
     await expect(client().reservatePurchase?.(payload)).resolves.toMatchObject({ purchaseId: 88, total: 262.49 });
@@ -457,7 +456,8 @@ describe("previewPurchase", () => {
     expect(preview.get("used_store_credit")).toBe(serialized);
     expect(purchase.get("used_store_credit")).toBe(serialized);
     expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("Idempotency-Key")).toBeNull();
-    expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get("Idempotency-Key")).toBe("attempt-123");
+    expect(new Headers(fetchMock.mock.calls[1][1]?.headers).has("Idempotency-Key")).toBe(false);
+    expect(purchase.has("request_reference")).toBe(false);
   });
 
   it("manda test=true y trata purchase null como éxito (aún no hay cargo)", async () => {

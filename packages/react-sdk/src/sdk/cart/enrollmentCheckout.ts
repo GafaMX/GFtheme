@@ -8,9 +8,6 @@ import {
   type EnrollmentChargeFailedNotice,
   type MembershipEnrollmentConfig,
 } from "./membershipEnrollment";
-import { retryReservate } from "./reservateRetry";
-
-export const ENROLLMENT_CHARGE_ATTEMPTS = 2;
 
 export type EnrollmentReservatePayload = {
   lines: CartLine[];
@@ -29,7 +26,6 @@ export type SplitEnrollmentResult = {
   enrollmentAttempted: boolean;
   membershipPayment: GafaPaySuccess;
   enrollmentPayment?: GafaPaySuccess;
-  enrollmentCreditFailed?: true;
   membershipTotal?: number;
   enrollmentTotal?: number;
   warning?: string;
@@ -49,7 +45,6 @@ export async function runSplitEnrollmentCheckout(input: {
   saveCard?: boolean;
   autoRenew?: boolean;
   language?: string;
-  wait?: (ms: number) => Promise<void>;
   logContext?: {
     companyId?: number;
     userId?: number;
@@ -65,20 +60,16 @@ export async function runSplitEnrollmentCheckout(input: {
 
   const membershipCredit = input.membershipStoreCredit ?? 0;
   const enrollmentCredit = input.enrollmentStoreCredit ?? 0;
-  const registerMembership = (attempt: number) =>
-    input.reservate({
-      lines: membershipLines,
-      paymentData: input.membershipPayment.message,
-      recurring: Boolean(input.membershipPayment.recurringPayment),
-      subscriptionId: input.membershipPayment.subscriptionId ?? null,
-      discountCode: attempt === 0 ? input.discountCode ?? null : null,
-      ...(membershipCredit > 0 ? { usedStoreCredit: membershipCredit } : {}),
-      subscribe: input.autoRenew ?? true,
-      setPayment: input.saveCard ?? true,
-    });
-  const membershipResult = membershipCredit > 0
-    ? await registerMembership(0)
-    : await retryReservate(registerMembership);
+  const membershipResult = await input.reservate({
+    lines: membershipLines,
+    paymentData: input.membershipPayment.message,
+    recurring: Boolean(input.membershipPayment.recurringPayment),
+    subscriptionId: input.membershipPayment.subscriptionId ?? null,
+    discountCode: input.discountCode ?? null,
+    ...(membershipCredit > 0 ? { usedStoreCredit: membershipCredit } : {}),
+    subscribe: input.autoRenew ?? true,
+    setPayment: input.saveCard ?? true,
+  });
   const membershipTotal = typeof membershipResult === "number" ? membershipResult : undefined;
 
   if (!enrollmentLine || enrollmentLine.price * enrollmentLine.amount <= 0) {
@@ -91,50 +82,33 @@ export async function runSplitEnrollmentCheckout(input: {
     };
   }
 
-  const wait = input.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  let lastError: unknown;
   const covered = enrollmentCredit >= enrollmentLine.price * enrollmentLine.amount;
-  for (let attempt = 0; attempt < ENROLLMENT_CHARGE_ATTEMPTS; attempt += 1) {
-    let enrollmentPayment: GafaPaySuccess | undefined;
-    try {
-      enrollmentPayment = covered ? undefined : await input.chargeEnrollment();
-      const registerEnrollment = () =>
-        input.reservate({
-          lines: [enrollmentLine],
-          paymentData: enrollmentPayment?.message,
-          recurring: false,
-          subscriptionId: null,
-          discountCode: null,
-          ...(enrollmentCredit > 0 ? { usedStoreCredit: enrollmentCredit } : {}),
-          subscribe: false,
-          setPayment: false,
-        });
-      const result = enrollmentCredit > 0 ? await registerEnrollment() : await retryReservate(registerEnrollment);
-      return {
-        membershipOk: true,
-        enrollmentOk: true,
-        enrollmentAttempted: true,
-        membershipPayment: input.membershipPayment,
-        enrollmentPayment,
-        membershipTotal,
-        enrollmentTotal: typeof result === "number" ? result : undefined,
-      };
-    } catch (error) {
-      lastError = error;
-      if (enrollmentCredit > 0) {
-        // A failed gateway response may still represent a charge. Leave both failures for history lookup.
-        return {
-          membershipOk: true,
-          enrollmentOk: false,
-          enrollmentAttempted: true,
-          membershipPayment: input.membershipPayment,
-          enrollmentPayment,
-          membershipTotal,
-          enrollmentCreditFailed: true,
-        };
-      }
-      if (attempt + 1 < ENROLLMENT_CHARGE_ATTEMPTS) await wait(400);
-    }
+  let enrollmentPayment: GafaPaySuccess | undefined;
+  let failure: unknown;
+  try {
+    enrollmentPayment = covered ? undefined : await input.chargeEnrollment();
+    const result = await input.reservate({
+      lines: [enrollmentLine],
+      paymentData: enrollmentPayment?.message,
+      recurring: false,
+      subscriptionId: null,
+      discountCode: null,
+      ...(enrollmentCredit > 0 ? { usedStoreCredit: enrollmentCredit } : {}),
+      subscribe: false,
+      setPayment: false,
+    });
+    return {
+      membershipOk: true,
+      enrollmentOk: true,
+      enrollmentAttempted: true,
+      membershipPayment: input.membershipPayment,
+      enrollmentPayment,
+      membershipTotal,
+      enrollmentTotal: typeof result === "number" ? result : undefined,
+    };
+  } catch (error) {
+    // A failed gateway call or registration may already have completed on the server.
+    failure = error;
   }
 
   const notice = buildEnrollmentChargeFailedNotice({
@@ -144,7 +118,7 @@ export async function runSplitEnrollmentCheckout(input: {
     comboId: input.config.comboId,
     enrollmentAmount: enrollmentLine.price * enrollmentLine.amount,
     enrollmentAmountLabel: enrollmentLine.priceLabel,
-    error: lastError,
+    error: failure,
     label: enrollmentLabel(input.config, input.language),
   });
   return {
@@ -152,6 +126,7 @@ export async function runSplitEnrollmentCheckout(input: {
     enrollmentOk: false,
     enrollmentAttempted: true,
     membershipPayment: input.membershipPayment,
+    enrollmentPayment,
     membershipTotal,
     warning: notice.message,
     log: notice.log,

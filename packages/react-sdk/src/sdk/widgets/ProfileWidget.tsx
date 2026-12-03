@@ -1395,7 +1395,7 @@ function BalancePanel({
   );
 }
 
-function PurchasesPanel({
+export function PurchasesPanel({
   purchases,
   loading,
   error,
@@ -1404,7 +1404,7 @@ function PurchasesPanel({
   purchases: UserPurchase[];
   loading: boolean;
   error: boolean;
-  onExplorePackages(): void;
+  onExplorePackages?(): void;
 }) {
   if (loading) return <span className="gafa-skeleton gafa-acct__boot-bar" />;
   if (error) return <p className="gafa-sdk-state gafa-sdk-state--error">No pudimos cargar esta sección.</p>;

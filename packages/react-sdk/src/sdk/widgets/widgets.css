@@ -7617,7 +7617,7 @@ svg.gafa-acct-qr__image {
 }
 
 .gafa-checkout__cta[data-recovery="true"],
-.gafa-checkout-purchase-notice .gafa-checkout-purchase-notice__copy {
+.gafa-checkout-purchase-notice .gafa-checkout-purchase-notice__action {
   --gafa-control-min-height: 44px;
   min-height: 44px;
 }
@@ -7638,7 +7638,7 @@ svg.gafa-acct-qr__image {
   gap: 0.65rem;
 }
 
-.gafa-checkout-purchase-notice .gafa-checkout-purchase-notice__copy {
+.gafa-checkout-purchase-notice .gafa-checkout-purchase-notice__action {
   min-width: 44px;
 }
 

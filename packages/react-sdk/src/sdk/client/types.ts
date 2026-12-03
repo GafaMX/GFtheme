@@ -508,8 +508,6 @@ export type InitialPurchasePayload = {
   discountCode?: string | null;
   giftCode?: string | null;
   usedStoreCredit?: number;
-  /** Stable reference for a final legacy purchase request. */
-  purchaseAttemptReference?: string;
   /**
    * SOLO para el checkout alojado (Recurrente), donde el token lo emite la
    * pasarela al abrirse. Mandarlo en un cobro normal hace que gafa.fit registre

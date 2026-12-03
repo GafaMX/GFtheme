@@ -1043,7 +1043,6 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
   async function apiPostFormUrl<T>(
     absoluteOrPath: string,
     body: Record<string, unknown>,
-    purchaseAttemptReference?: string,
   ): Promise<T> {
     const url = absoluteOrPath.startsWith("http") ? absoluteOrPath : `${baseUrl}${absoluteOrPath}`;
     const form = toFormBody(body);
@@ -1052,7 +1051,6 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
       headers: {
         ...authHeaders(),
         "Content-Type": "application/x-www-form-urlencoded",
-        ...(purchaseAttemptReference ? { "Idempotency-Key": purchaseAttemptReference } : {}),
       },
       body: form,
     });
@@ -2029,7 +2027,6 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
       const data = await apiPostFormUrl<Record<string, unknown>>(
         url,
         buildPurchaseFormBody(payload),
-        payload.purchaseAttemptReference,
       );
       const result = parsePurchaseResult(data);
       if (result.purchaseId == null && result.reservationId == null) {

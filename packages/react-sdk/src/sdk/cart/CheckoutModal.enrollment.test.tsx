@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CatalogItem, GafaClient, UserPurchase } from "../client/types";
 import { CheckoutModal } from "../widgets/CheckoutModal";
 import { useCartStore, type CartLine } from "./cartStore";
-import { reservateRetryWait } from "./reservateRetry";
 import { THE_BASE_ENROLLMENT_LABEL, enrollmentCopy } from "./membershipEnrollment";
 import { clearToasts } from "../toast/toastStore";
 import { resetToastHostForTests } from "../toast/ToastHost";
@@ -190,7 +189,6 @@ function renderEnrollment(
 
 describe("CheckoutModal matrícula", () => {
   beforeEach(() => {
-    reservateRetryWait.wait = async () => undefined;
     useCartStore.setState({ lines: [silverLine], reservation: null });
   });
 
@@ -422,12 +420,12 @@ describe("CheckoutModal matrícula", () => {
     expect(membership.usedStoreCredit).toBeUndefined();
     expect(fee.usedStoreCredit).toBe(30);
     expect(fee.paymentData).toBeUndefined();
-    expect(fee.purchaseAttemptReference).toMatch(/:enrollment$/);
+    expect(fee).not.toHaveProperty("purchaseAttemptReference");
     expect(chargeEnrollmentFee).not.toHaveBeenCalled();
     const warning = screen.getByText(/No pudimos confirmar tu compra\. Revisa tu historial de compras o contacta al estudio antes de intentarlo de nuevo\./);
     expect(warning).toBeTruthy();
-    expect(screen.getByText(fee.purchaseAttemptReference!.slice(0, 8))).toBeTruthy();
-    expect(document.body.textContent).not.toContain(fee.purchaseAttemptReference);
+    expect(document.querySelector(".gafa-checkout-purchase-notice__reference strong")?.textContent)
+      .toMatch(/^[0-9a-f]{8}$/);
     fireEvent.click(check);
     await waitFor(() => expect(history).toHaveBeenCalledTimes(4));
     expect(client.reservatePurchase).toHaveBeenCalledTimes(2);
@@ -469,14 +467,16 @@ describe("CheckoutModal matrícula", () => {
     const check = await screen.findByRole("button", { name: "Revisar compra" });
     const [payload] = vi.mocked(client.reservatePurchase!).mock.calls[0];
     expect(payload.usedStoreCredit).toBe(5);
-    expect(payload.purchaseAttemptReference).toMatch(/:membership$/);
+    const { request_reference: reference } = captureException.mock.calls[0][1].extra;
+    expect(reference).toMatch(/:membership$/);
+    expect(payload).not.toHaveProperty("purchaseAttemptReference");
     const warning = screen.getByText(/El cargo a tu tarjeta se realizó/);
-    expect(screen.getByText(payload.purchaseAttemptReference!.slice(0, 8))).toBeTruthy();
-    expect(document.body.textContent).not.toContain(payload.purchaseAttemptReference);
+    expect(screen.getByText(reference.slice(0, 8))).toBeTruthy();
+    expect(document.body.textContent).not.toContain(reference);
     expect(warning.textContent).toContain("complete el registro");
     expect(captureException).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ name: "GafaSdkCheckoutChargedNotRegistered" }),
-      { extra: { request_reference: payload.purchaseAttemptReference, part: "membership" } },
+      { extra: { request_reference: reference, part: "membership" } },
     );
     fireEvent.click(check);
     await waitFor(() => expect(history).toHaveBeenCalledTimes(4));
@@ -506,8 +506,9 @@ describe("CheckoutModal matrícula", () => {
       const fee = vi.mocked(client.reservatePurchase!).mock.calls[1][0];
       expect(fee.usedStoreCredit).toBe(20);
       expect(screen.getByText(/El cargo a tu tarjeta se realizó/)).toBeTruthy();
-      expect(screen.getByText(fee.purchaseAttemptReference!.slice(0, 8))).toBeTruthy();
-      const detail = { request_reference: fee.purchaseAttemptReference, part: "enrollment" };
+      const detail = (eventListener.mock.calls[0][0] as CustomEvent).detail;
+      expect(detail).toEqual({ request_reference: expect.stringMatching(/:enrollment$/), part: "enrollment" });
+      expect(screen.getByText(detail.request_reference.slice(0, 8))).toBeTruthy();
       expect(consoleError).toHaveBeenCalledWith("[gafa-sdk] Checkout charged but not registered", detail);
       expect(eventListener).toHaveBeenCalledOnce();
       expect((eventListener.mock.calls[0][0] as CustomEvent).detail).toEqual(detail);
@@ -523,6 +524,23 @@ describe("CheckoutModal matrícula", () => {
     } finally {
       document.removeEventListener("gafa:checkout-charged-not-registered", eventListener);
     }
+  });
+
+  it("rechaza reutilizar el token de membresía en el segundo POST", async () => {
+    const chargeEnrollmentFee = vi.fn(async () => ({ message: { kind: "membership", mock: true } }));
+    const client = mockClient({}, 20);
+    renderEnrollment(client, { chargeEnrollmentFee });
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Usar mi crédito en tienda" }));
+    fireEvent.click(await screen.findByRole("button", { name: /pagar 95[.,]00€/i }));
+
+    const review = await screen.findByRole("button", { name: "Revisar compra" });
+    expect(client.reservatePurchase).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      lines: [expect.objectContaining({ id: 1271 })],
+      paymentData: { mock: true, kind: "membership" },
+    }));
+    fireEvent.click(review);
+    expect(client.reservatePurchase).toHaveBeenCalledOnce();
+    expect(chargeEnrollmentFee).toHaveBeenCalledOnce();
   });
 
   it("Socio Fundador no agrega matrícula", async () => {

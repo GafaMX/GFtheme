@@ -9,8 +9,11 @@ export function storeCreditLineItems(lines: GafaPayLineItem[], chargeTotal: numb
     reduction = Math.max(0, reduction - lineCents[index]);
     const each = Math.floor(cents / line.quantity);
     const remainder = cents % line.quantity;
-    const regular = { ...line, unitPrice: each / 100, totalPrice: each / 100, quantity: line.quantity - remainder };
+    const quantity = line.quantity - remainder;
+    // Informational line total. GafaPay charges unitPrice × quantity, and gafa.fit recalculates the purchase.
+    const regular = { ...line, unitPrice: each / 100, quantity, totalPrice: (each * quantity) / 100 };
     if (!remainder) return [regular];
-    return [regular, { ...line, unitPrice: (each + 1) / 100, totalPrice: (each + 1) / 100, quantity: remainder }];
+    const extraCent = each + 1;
+    return [regular, { ...line, unitPrice: extraCent / 100, quantity: remainder, totalPrice: (extraCent * remainder) / 100 }];
   });
 }

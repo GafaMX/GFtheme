@@ -403,7 +403,14 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
     expect(legacyMount).toHaveLength(4);
     expect(legacyMount[2]).toBe("conekta");
     const props: GafaPayWidgetProps = updateWidget.mock.lastCall?.[0] ?? legacyMount[3];
-    expect(props.order.lineItems.every((line) => line.totalPrice === line.unitPrice)).toBe(true);
+    expect(props.order.lineItems).toContainEqual(expect.objectContaining({
+      quantity: 2,
+      unitPrice: 265.90,
+      totalPrice: 531.80,
+    }));
+    for (const line of props.order.lineItems) {
+      expect(line.totalPrice).toBeCloseTo(line.unitPrice * line.quantity, 5);
+    }
     expect(props.order.lineItems.reduce((sum, line) => sum + Math.round(line.unitPrice * 100) * line.quantity, 0))
       .toBe(79769);
     const confirm = vi.fn(() => {
@@ -528,16 +535,14 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
     fireEvent.click(cta);
     const checkPurchase = await screen.findByRole("button", { name: "Revisar compra" });
     expect(client.reservatePurchase).toHaveBeenCalledOnce();
-    const reference = vi.mocked(client.reservatePurchase!).mock.calls[0][0].purchaseAttemptReference;
-    expect(reference).toBeTruthy();
-    expect(screen.getByText(reference!.slice(0, 8))).toBeTruthy();
-    expect(document.body.textContent).not.toContain(reference);
+    const shortReference = document.querySelector(".gafa-checkout-purchase-notice__reference strong")?.textContent;
+    expect(shortReference).toMatch(/^[0-9a-f]{8}$/);
+    expect(vi.mocked(client.reservatePurchase!).mock.calls[0][0]).not.toHaveProperty("purchaseAttemptReference");
 
     fireEvent.click(checkPurchase);
     await waitFor(() => expect(listUserPurchases).toHaveBeenCalledTimes(3));
     expect(client.reservatePurchase).toHaveBeenCalledOnce();
-    expect(screen.getByText(reference!.slice(0, 8))).toBeTruthy();
-    expect(document.body.textContent).not.toContain(reference);
+    expect(screen.getByText(shortReference!)).toBeTruthy();
   });
 
   it("muestra el texto de #323 cuando el total queda debajo del cargo mínimo", async () => {
