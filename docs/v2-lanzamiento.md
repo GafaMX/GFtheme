@@ -34,9 +34,11 @@ Sitios que siguen en v1 (`main.min.js`) no cargan esta URL y no se enteran del p
 
 Si el navegador bloquea el almacenamiento web, el SDK V2 usa la memoria de la página para que el calendario pueda cargar. Al recargar se pierden la sesión y las preferencias que solo se guardaron en memoria.
 
-El aviso «Abrir en tu navegador» aparece en Instagram, Facebook o Messenger, o cuando falla la prueba de almacenamiento. El loader usa la misma regla y espera unos nueve segundos si la página declara un widget del SDK. En Android el enlace a Chrome conserva la URL completa y en iPhone o iPad el aviso indica cómo abrir Safari. El aviso queda por encima de la navegación inferior. Si el menú no usa un elemento de navegación, marca su contenedor con `data-gafa-bottom-dock`. Al cerrarlo, se recuerda durante la sesión de la pestaña. Cuando el almacenamiento de sesión está bloqueado, se usa una cookie propia de hasta 24 horas o la memoria de la página si tampoco se pueden usar cookies.
+El aviso «Abrir en tu navegador» solo aparece en páginas con widgets del SDK. Si falla la prueba de almacenamiento, aparece de inmediato. Con almacenamiento disponible, el loader solo lo muestra en Instagram, Facebook o Messenger si pasan unos nueve segundos sin que se renderice un widget. En Android el enlace a Chrome conserva la URL completa y en iPhone o iPad el aviso indica cómo abrir Safari.
 
-El equipo de buq-app y de apps de estudios debe inyectar `window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true` junto con el SSO, idealmente en un UserScript al inicio del documento. Si la app comparte la página pública del estudio, usa esa inyección para que las visitas desde Instagram sigan viendo el aviso. Para un embed exclusivo de la app también se puede usar `"disableOpenInBrowserBanner": true` en el JSON de opciones del HTML.
+El aviso queda por encima de `.aw-tabs`, `[data-buq-dock]` y la navegación inferior fija. Para otros menús, marca el contenedor con `data-gafa-bottom-dock`. El cierre se guarda por 24 horas en la cookie propia `buq_aviso_navegador`, en la memoria de la página y en el almacenamiento de sesión cuando está disponible.
+
+El equipo de buq-app y de apps de estudios debe inyectar `window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true` junto con el SSO, idealmente en un UserScript al inicio del documento. Si la app comparte la página pública del estudio, usa esa inyección para que las visitas desde Instagram sigan viendo el aviso. Para un embed exclusivo de la app también se puede usar `"disableOpenInBrowserBanner": true` en el JSON de opciones del HTML o `data-buq-disable-open-in-browser-banner` en el script del embed.
 
 ## Regla permanente: `v2/main` y `cdn-live` salen juntas
 

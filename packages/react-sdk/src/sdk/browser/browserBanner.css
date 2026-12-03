@@ -1,7 +1,7 @@
 .gafa-sdk .gafa-browser-banner {
   position: fixed;
   --gafa-browser-banner-clearance: max(var(--gafa-browser-banner-dock-offset, 0px), var(--gafa-browser-banner-bottom-offset, 0px));
-  z-index: 6;
+  z-index: 1000;
   bottom: calc(8px + var(--gafa-browser-banner-clearance));
   left: 50%;
   transform: translateX(-50%);

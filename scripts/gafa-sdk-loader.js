@@ -49,7 +49,9 @@
   var banner = null;
   var dismissedAttr = "data-gafa-browser-banner-dismissed";
   var dismissKey = "gafa-sdk:browser-banner-dismissed";
-  var dismissCookie = "gf_oib_dismissed=1";
+  var dismissCookie = "buq_aviso_navegador=1";
+  var dismissSeconds = 86400;
+  var optOutAttr = "data-buq-disable-open-in-browser-banner";
 
   // Declarative shortcodes that render UI. Fancy and delegated buy links have no React root.
   var renderingShortcodes = [
@@ -62,6 +64,7 @@
   var mountTimer;
   var mountObserver;
   var visibleBannerTimer;
+  var showingStorageFailure = false;
 
   function collectMountPoints() {
     return Array.prototype.filter.call(
@@ -95,7 +98,10 @@
     return window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ === true ||
       bundleConfig().disableOpenInBrowserBanner === true ||
       readBannerOptions().disableOpenInBrowserBanner === true ||
-      Boolean(document.querySelector('[data-gafa-webview="true"], [data-gf-webview="true"]'));
+      Boolean(document.querySelector('[data-gafa-webview="true"], [data-gf-webview="true"]')) ||
+      Array.prototype.some.call(document.querySelectorAll("[" + optOutAttr + "]"), function (node) {
+        return !/^(false|0|no)$/i.test(node.getAttribute(optOutAttr).trim());
+      });
   }
 
   // Same write/read/remove probe as the SDK. Keep native property access inside the try.
@@ -117,9 +123,10 @@
   }
 
   function wasBannerDismissed() {
-    if (document.documentElement.hasAttribute(dismissedAttr)) return true;
+    var now = Date.now();
+    if (Number(document.documentElement.getAttribute(dismissedAttr)) > now) return true;
     try {
-      if (window.sessionStorage.getItem(dismissKey) === "1") return true;
+      if (Number(window.sessionStorage.getItem(dismissKey)) > now) return true;
     } catch (e) {}
     try {
       return document.cookie.split(";").some(function (cookie) { return cookie.trim() === dismissCookie; });
@@ -128,21 +135,45 @@
     }
   }
 
-  function shouldShowOpenInBrowserBanner() {
-    return !bannerDisabled() && !wasBannerDismissed() && (
-      /Instagram|FBAN|FBAV|FB_IAB/i.test(window.navigator.userAgent) ||
-      !storageAvailable("localStorage") || !storageAvailable("sessionStorage")
-    );
+  function isInAppBrowser() {
+    return /Instagram|FBAN|FBAV|FB_IAB/i.test(window.navigator.userAgent);
+  }
+
+  function storageBlocked() {
+    return !storageAvailable("localStorage") || !storageAvailable("sessionStorage");
+  }
+
+  function hasMountPoints() {
+    return mountPoints.some(function (node) { return node.isConnected; });
+  }
+
+  function sdkBannerRendered() {
+    return Boolean(document.querySelector("[data-gafa-browser-banner-root] .gafa-browser-banner"));
+  }
+
+  function shouldShowOpenInBrowserBanner(blocked, mountTimedOut) {
+    return hasMountPoints() && !bannerDisabled() && !wasBannerDismissed() &&
+      (blocked || (mountTimedOut && isInAppBrowser() && !hasRenderedWidget()));
   }
 
   function startWatchingMount() {
-    var autoscan = document.documentElement.getAttribute("data-gf-autoscan");
-    if (autoscan === null && document.body) autoscan = document.body.getAttribute("data-gf-autoscan");
-    if (window.GAFA_SDK_AUTOSCAN === false || autoscan === "off" || autoscan === "false") return;
-
     mountPoints = collectMountPoints();
-    if (!mountPoints.length || hasRenderedWidget() || !shouldShowOpenInBrowserBanner()) return;
-    mountTimer = window.setTimeout(showTimeoutBanner, 9000);
+    if (!hasMountPoints() || bannerDisabled() || wasBannerDismissed() || sdkBannerRendered()) return;
+
+    var blocked = storageBlocked();
+    if (shouldShowOpenInBrowserBanner(blocked, false)) {
+      showBanner(true);
+    } else {
+      var autoscan = document.documentElement.getAttribute("data-gf-autoscan");
+      if (autoscan === null && document.body) autoscan = document.body.getAttribute("data-gf-autoscan");
+      if (window.GAFA_SDK_AUTOSCAN === false || autoscan === "off" || autoscan === "false" ||
+        !isInAppBrowser() || hasRenderedWidget()) return;
+      mountTimer = window.setTimeout(function () {
+        var nowBlocked = storageBlocked();
+        if (shouldShowOpenInBrowserBanner(nowBlocked, true) && !sdkBannerRendered()) showBanner(nowBlocked);
+        else stopWatchingMount();
+      }, 9000);
+    }
     if (typeof MutationObserver === "function") {
       mountObserver = new MutationObserver(clearTimeoutBanner);
       mountPoints.forEach(function (node) {
@@ -150,6 +181,7 @@
       });
     }
     window.addEventListener("buq:sdk:ready", clearTimeoutBanner);
+    window.addEventListener("buq:sdk:browser-banner-rendered", clearTimeoutBanner);
   }
 
   if (document.readyState === "loading") {
@@ -163,11 +195,14 @@
     window.clearInterval(visibleBannerTimer);
     if (mountObserver) mountObserver.disconnect();
     window.removeEventListener("buq:sdk:ready", clearTimeoutBanner);
+    window.removeEventListener("buq:sdk:browser-banner-rendered", clearTimeoutBanner);
     if (banner) banner.remove();
+    banner = null;
   }
 
   function clearTimeoutBanner() {
-    if (hasRenderedWidget() || bannerDisabled()) stopWatchingMount();
+    if (bannerDisabled() || wasBannerDismissed() || sdkBannerRendered() ||
+      (!showingStorageFailure && hasRenderedWidget()) || !hasMountPoints()) stopWatchingMount();
   }
 
   function readBannerOptions() {
@@ -188,12 +223,12 @@
   function positionAboveBottomNavigation() {
     var viewportHeight = window.innerHeight;
     var offset = 0;
-    document.querySelectorAll("nav, [role=navigation], [data-gafa-bottom-dock], [data-gafa-concierge-bar]").forEach(function (node) {
+    document.querySelectorAll("nav, [role=navigation], [data-gafa-bottom-dock], [data-gafa-concierge-bar], .aw-tabs, [data-buq-dock]").forEach(function (node) {
       for (var container = node; container && container !== document.body; container = container.parentElement) {
         var style = window.getComputedStyle(container);
         var isBottomPositioned = (style.position === "fixed" || style.position === "sticky") &&
           style.bottom !== "auto";
-        if (!isBottomPositioned && !container.hasAttribute("data-gafa-bottom-dock")) continue;
+        if (!isBottomPositioned && !container.matches("[data-gafa-bottom-dock], .aw-tabs, [data-buq-dock]")) continue;
         var rect = container.getBoundingClientRect();
         if (rect.width > 0 && rect.height > 0 && rect.top > viewportHeight / 2 &&
           rect.top < viewportHeight && style.visibility !== "hidden") {
@@ -207,14 +242,8 @@
     if (banner.style.getPropertyValue(property) !== value) banner.style.setProperty(property, value);
   }
 
-  function showTimeoutBanner() {
-    if (!mountPoints.some(function (node) { return node.isConnected; }) ||
-      hasRenderedWidget() || !shouldShowOpenInBrowserBanner() ||
-      document.querySelector("[data-gafa-browser-banner-root]")) {
-      stopWatchingMount();
-      return;
-    }
-
+  function showBanner(blocked) {
+    showingStorageFailure = blocked;
     var options = readBannerOptions();
     var sdkConfig = bundleConfig();
     var language = supportedLanguage(sdkConfig.language) ||
@@ -251,11 +280,11 @@
     var theme = sdkConfig.theme || options.THEME || options.theme || {};
     var colors = theme.colors || {};
     banner = document.createElement("section");
-    banner.setAttribute("data-gafa-browser-banner-timeout", "");
+    banner.setAttribute("data-gafa-browser-banner-fallback", blocked ? "storage" : "timeout");
     banner.setAttribute("role", "region");
     banner.setAttribute("aria-label", copy.title);
     banner.lang = language;
-    banner.style.cssText = "position:fixed;z-index:6;left:50%;transform:translateX(-50%);" +
+    banner.style.cssText = "position:fixed;z-index:1000;left:50%;transform:translateX(-50%);" +
       "--gafa-browser-banner-clearance:max(var(--gafa-browser-banner-dock-offset, 0px), var(--gafa-browser-banner-bottom-offset, 0px));" +
       "bottom:8px;bottom:calc(8px + var(--gafa-browser-banner-clearance));" +
       "box-sizing:border-box;width:calc(100% - 24px);max-width:32rem;display:flex;align-items:center;" +
@@ -321,23 +350,19 @@
     (document.body || document.documentElement).appendChild(banner);
     positionAboveBottomNavigation();
     visibleBannerTimer = window.setInterval(function () {
-      if (window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ === true) stopWatchingMount();
-      else positionAboveBottomNavigation();
+      clearTimeoutBanner();
+      if (banner) positionAboveBottomNavigation();
     }, 250);
   }
 
   function dismissBanner() {
-    document.documentElement.setAttribute(dismissedAttr, "");
+    var expires = String(Date.now() + dismissSeconds * 1000);
+    document.documentElement.setAttribute(dismissedAttr, expires);
     try {
-      var storage = window.sessionStorage;
-      storage.setItem(dismissKey, "1");
-      if (storage.getItem(dismissKey) === "1") {
-        stopWatchingMount();
-        return;
-      }
+      window.sessionStorage.setItem(dismissKey, expires);
     } catch (e) {}
     try {
-      document.cookie = dismissCookie + "; Path=/; Max-Age=86400; SameSite=Lax";
+      document.cookie = dismissCookie + "; Path=/; Max-Age=" + dismissSeconds + "; SameSite=Lax";
     } catch (e) {}
     stopWatchingMount();
   }

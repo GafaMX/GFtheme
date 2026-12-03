@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { ExternalLink, X } from "lucide-react";
 import { ThemeProvider } from "../theme/theme";
@@ -8,7 +8,7 @@ import { browserBannerCopy } from "./frases";
 import {
   buildChromeIntent,
   dismissBrowserBanner,
-  isBrowserBannerDisabledByApp,
+  isBrowserBannerDisabledByPage,
   shouldShowOpenInBrowserBanner,
   wasBrowserBannerDismissed,
 } from "./inAppBrowser";
@@ -17,22 +17,21 @@ import "./browserBanner.css";
 
 const HOST_ATTR = "data-gafa-browser-banner-root";
 
-function BrowserBanner({ language }: { language: SdkLang }) {
+function BrowserBanner({ language, onClose }: { language: SdkLang; onClose: () => void }) {
   const bannerRef = useRef<HTMLElement>(null);
-  const [hidden, setHidden] = useState(false);
-  const visible = !hidden && !isBrowserBannerDisabledByApp() && !wasBrowserBannerDismissed();
   useLayoutEffect(() => {
     const banner = bannerRef.current;
     if (!banner) return;
-    positionAboveBottomNavigation(banner);
-    // App UserScripts and floating docks can arrive after the first widget renders.
-    const interval = window.setInterval(() => {
-      if (isBrowserBannerDisabledByApp()) setHidden(true);
+    const update = () => {
+      if (isBrowserBannerDisabledByPage() || wasBrowserBannerDismissed()) onClose();
       else positionAboveBottomNavigation(banner);
-    }, 250);
+    };
+    // App UserScripts and floating docks can arrive after the first widget renders.
+    update();
+    window.dispatchEvent(new Event("buq:sdk:browser-banner-rendered"));
+    const interval = window.setInterval(update, 250);
     return () => window.clearInterval(interval);
-  }, [visible]);
-  if (!visible) return null;
+  }, [onClose]);
 
   const copy = browserBannerCopy[language];
   const userAgent = window.navigator.userAgent;
@@ -42,7 +41,7 @@ function BrowserBanner({ language }: { language: SdkLang }) {
 
   function dismiss() {
     dismissBrowserBanner();
-    setHidden(true);
+    onClose();
   }
 
   return (
@@ -79,22 +78,32 @@ function BrowserBanner({ language }: { language: SdkLang }) {
 export function mountBrowserBanner(
   config: Pick<GafaSdkConfig, "language" | "theme" | "disableOpenInBrowserBanner">,
   storageScope: string,
+  widget: Element,
 ): (() => void) | undefined {
   if (typeof document === "undefined" || !document.body || document.querySelector(`[${HOST_ATTR}]`) ||
-    !shouldShowOpenInBrowserBanner(window.navigator.userAgent, config.disableOpenInBrowserBanner)) return;
+    !shouldShowOpenInBrowserBanner({
+      userAgent: window.navigator.userAgent,
+      hasWidgets: widget.isConnected,
+      disabled: config.disableOpenInBrowserBanner,
+    })) return;
 
   const host = document.createElement("div");
   host.setAttribute(HOST_ATTR, "");
   const root = createRoot(host);
   document.body.appendChild(host);
+  let mounted = true;
+  function remove() {
+    if (!mounted) return;
+    mounted = false;
+    root.unmount();
+    host.remove();
+  }
+
   root.render(
     <ThemeProvider theme={config.theme} storageScope={storageScope}>
-      <BrowserBanner language={config.language} />
+      <BrowserBanner language={config.language} onClose={() => queueMicrotask(remove)} />
     </ThemeProvider>,
   );
 
-  return () => {
-    root.unmount();
-    host.remove();
-  };
+  return remove;
 }

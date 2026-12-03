@@ -322,7 +322,7 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
       mountsByElement.set(element, mounted);
       if (element instanceof HTMLElement) markSdkRoot(element);
       if (mounts.size === 1) {
-        removeBrowserBanner = mountBrowserBanner(config, storageScope);
+        removeBrowserBanner = mountBrowserBanner(config, storageScope, element);
       }
       return mounted;
     } catch (error) {
