@@ -834,7 +834,6 @@
   font-weight: 700;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-transform: capitalize;
   white-space: nowrap;
 }
 
@@ -878,7 +877,10 @@
 
   color: var(--gafa-color-text);
   font-size: 0.92rem;
-  text-transform: capitalize;
+}
+
+.gafa-datepicker__header strong::first-letter {
+  text-transform: uppercase;
 }
 
 .gafa-datepicker__header .gafa-icon-button {
@@ -1858,7 +1860,8 @@
   white-space: nowrap;
 }
 
-.gafa-meeting-card[data-booked="true"] {
+.gafa-meeting-card[data-booked="true"],
+.gafa-meeting-card[data-has-info="true"] {
   cursor: default;
   padding: 0;
 }
@@ -2071,14 +2074,38 @@
   word-break: break-word;
 }
 
-/* Compact week: no cabe una línea extra. La `i` no es un button (la card ya
-   lo es) — hover muestra el texto; el tap abre el detalle con el texto completo. */
+.gafa-meeting-card[data-has-info="true"] .gafa-meeting-card__top {
+  align-items: center;
+  min-height: 44px;
+  padding-inline-end: 44px;
+}
+
 .gafa-meeting-extra {
+  --gafa-control-bg: transparent;
+  --gafa-control-border: 0;
+  --gafa-control-padding: 0;
+  --gafa-control-width: 44px;
+  --gafa-control-height: 44px;
+  --gafa-control-min-height: 44px;
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--gafa-radius-sm);
+  cursor: pointer;
   display: inline-flex;
-  flex-shrink: 0;
-  /* static: el tooltip se ancla a la card (position: relative), no a la i.
-     Si se ancla a la i, overflow-x del week-grid lo recorta. */
-  position: static;
+  inset-block-start: 0.45rem;
+  inset-inline-end: 0.5rem;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0;
+  position: absolute;
+}
+
+.gafa-meeting-extra:focus-visible,
+.gafa-checkout__close:focus-visible {
+  outline: 2px solid var(--gafa-color-accent);
+  outline-offset: 2px;
 }
 
 .gafa-meeting-extra__mark {
@@ -2100,12 +2127,6 @@
   width: 16px;
 }
 
-.gafa-meeting-extra:hover .gafa-meeting-extra__tip,
-.gafa-meeting-card:focus-visible .gafa-meeting-extra__tip,
-.gafa-meeting-card__open:focus-visible .gafa-meeting-extra__tip {
-  display: block;
-}
-
 .gafa-meeting-extra__tip {
   --gafa-type-size: 0.75rem;
   --gafa-fg: var(--gafa-color-surface);
@@ -2113,7 +2134,6 @@
   border-radius: 10px;
   box-shadow: var(--gafa-shadow-pop);
   color: var(--gafa-color-surface);
-  display: none;
   font-size: 0.75rem;
   font-weight: 500;
   left: 0.5rem;
@@ -2122,10 +2142,14 @@
   pointer-events: none;
   position: absolute;
   right: 0.5rem;
-  top: 2.35rem;
+  top: calc(44px + 0.45rem);
   white-space: normal;
   width: auto;
   z-index: 8;
+}
+
+.gafa-meeting-extra__tip[hidden] {
+  display: none;
 }
 
 .gafa-meeting-chip {
@@ -6204,9 +6228,9 @@ svg.gafa-acct-qr__image {
   --gafa-fg: var(--gafa-color-text);
   --gafa-control-radius: 999px;
   --gafa-control-padding: 0px;
-  --gafa-control-width: 32px;
-  --gafa-control-height: 32px;
-  --gafa-control-min-height: 32px;
+  --gafa-control-width: 44px;
+  --gafa-control-height: 44px;
+  --gafa-control-min-height: 44px;
   --gafa-control-font-size: 0px;
   --gafa-icon-size: 14px;
   align-items: center;
@@ -6216,7 +6240,7 @@ svg.gafa-acct-qr__image {
   color: var(--gafa-color-text);
   cursor: pointer;
   display: inline-flex;
-  height: 32px;
+  height: 44px;
   justify-content: center;
   overflow: hidden;
   padding: 0;
@@ -6224,7 +6248,7 @@ svg.gafa-acct-qr__image {
   right: 0.9rem;
   top: 0.9rem;
   transition: background 0.15s ease;
-  width: 32px;
+  width: 44px;
   z-index: 3;
 }
 
@@ -6965,7 +6989,7 @@ svg.gafa-acct-qr__image {
   display: flex;
   gap: 0.6rem;
   justify-content: space-between;
-  padding-right: 2.2rem;
+  padding-right: 3rem;
 }
 
 .gafa-checkout__cart-head h3 {
@@ -7127,20 +7151,20 @@ svg.gafa-acct-qr__image {
   --gafa-fg: var(--gafa-color-text);
   --gafa-control-radius: var(--gafa-radius-pill);
   --gafa-control-padding: 0px;
-  --gafa-control-width: 22px;
-  --gafa-control-height: 22px;
-  --gafa-control-min-height: 22px;
+  --gafa-control-width: 44px;
+  --gafa-control-height: 44px;
+  --gafa-control-min-height: 44px;
   --gafa-control-font-size: 0.85rem;
   background: transparent;
   border: 0;
   color: var(--gafa-color-text);
   cursor: pointer;
   font-size: 0.85rem;
-  height: 22px;
+  height: 44px;
   line-height: 1;
   overflow: hidden;
   padding: 0;
-  width: 22px;
+  width: 44px;
 }
 
 .gafa-checkout__stepper button:disabled {
@@ -7177,9 +7201,9 @@ svg.gafa-acct-qr__image {
   --gafa-fg: var(--gafa-color-text);
   --gafa-control-radius: 999px;
   --gafa-control-padding: 0px;
-  --gafa-control-width: 22px;
-  --gafa-control-height: 22px;
-  --gafa-control-min-height: 22px;
+  --gafa-control-width: 44px;
+  --gafa-control-height: 44px;
+  --gafa-control-min-height: 44px;
   --gafa-control-font-size: 0px;
   --gafa-icon-size: 11px;
   align-items: center;
@@ -7190,12 +7214,12 @@ svg.gafa-acct-qr__image {
   cursor: pointer;
   display: inline-flex;
   flex: 0 0 auto;
-  height: 22px;
+  height: 44px;
   justify-content: center;
   line-height: 0;
   overflow: visible;
   padding: 0;
-  width: 22px;
+  width: 44px;
 }
 
 .gafa-checkout__line-lock {
@@ -8110,6 +8134,11 @@ svg.gafa-acct-qr__image {
   .gafa-checkout__main {
     overflow-y: auto;
     padding: 1.2rem 1rem 1rem;
+  }
+
+  .gafa-checkout__hero,
+  .gafa-checkout__context {
+    padding-inline-end: 3rem;
   }
 
   .gafa-checkout__cart {

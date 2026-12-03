@@ -14,7 +14,7 @@ export type HeaderControlsProps = {
   /** Si false, solo se muestra Mi cuenta (el v1 no tenia carrito en el header). */
   showCart?: boolean;
   onOpenAccount(): void;
-  onOpenCart(): void;
+  onOpenCart(opener: HTMLButtonElement): void;
 };
 
 /**
@@ -67,7 +67,7 @@ export function HeaderControls({
           type="button"
           title="Tu carrito"
           aria-label={cartCount === 1 ? "Tu carrito, 1 artículo" : `Tu carrito, ${cartCount} artículos`}
-          onClick={onOpenCart}
+          onClick={(event) => onOpenCart(event.currentTarget)}
         >
           <CartIcon />
           <span className="gafa-header-cart__count" aria-hidden="true">

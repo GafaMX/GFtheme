@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { parseSdkLang, type SdkLang } from "./bookedMeeting";
+import { calendarCopy } from "./calendarCopy";
 import { toIsoDate } from "./calendarRange";
 
 export type MonthCalendarProps = {
@@ -8,6 +10,8 @@ export type MonthCalendarProps = {
   initialMonth?: Date;
   minIso?: string;
   maxIso?: string;
+  lang?: SdkLang;
+  locale?: string;
   /** Filtro extra sobre el rango (p. ej. solo días con clases publicadas). */
   isDayEnabled?(iso: string): boolean;
   /** Días a resaltar sin seleccionarlos (p. ej. los que tienen clases). */
@@ -20,12 +24,6 @@ export type MonthCalendarProps = {
   onPick(iso: string): void;
 };
 
-const WEEKDAY_HEADERS = ["L", "M", "M", "J", "V", "S", "D"];
-
-const MONTH_LABELS = Array.from({ length: 12 }, (_, month) =>
-  new Intl.DateTimeFormat("es-MX", { month: "long" }).format(new Date(2020, month, 1)),
-);
-
 /**
  * Rejilla mensual compartida (semana de lunes, como los calendarios de los
  * socios). No pinta el marco: cada quien la mete en un popover o en línea.
@@ -35,6 +33,8 @@ export function MonthCalendar({
   initialMonth,
   minIso = "0000-01-01",
   maxIso = "9999-12-31",
+  locale = "es",
+  lang = parseSdkLang(locale),
   isDayEnabled,
   isDayMarked,
   navigation = "arrows",
@@ -46,7 +46,16 @@ export function MonthCalendar({
   });
 
   const todayIso = toIsoDate(new Date());
-  const monthLabel = new Intl.DateTimeFormat("es-MX", { month: "long", year: "numeric" }).format(monthCursor);
+  const copy = calendarCopy[lang];
+  const monthLabel = new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }).format(monthCursor);
+  const monthLabels = useMemo(() => {
+    const formatter = new Intl.DateTimeFormat(locale, { month: "long" });
+    return Array.from({ length: 12 }, (_, month) => formatter.format(new Date(2020, month, 1)));
+  }, [locale]);
+  const weekdays = useMemo(() => {
+    const formatter = new Intl.DateTimeFormat(locale, { weekday: "narrow" });
+    return Array.from({ length: 7 }, (_, index) => formatter.format(new Date(2020, 5, index + 1)));
+  }, [locale]);
 
   const prevMonth = new Date(monthCursor.getFullYear(), monthCursor.getMonth() - 1, 1);
   const nextMonth = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 1);
@@ -78,7 +87,7 @@ export function MonthCalendar({
           type="button"
           disabled={!canPrevMonth}
           onClick={() => setMonthCursor(prevMonth)}
-          aria-label="Mes anterior"
+          aria-label={copy.previousMonth}
         >
           <Chevron direction="left" />
         </button>
@@ -86,21 +95,21 @@ export function MonthCalendar({
         {navigation === "select" ? (
           <div className="gafa-datepicker__selects">
             <select
-              aria-label="Mes"
+              aria-label={copy.month}
               className="gafa-datepicker__select"
               value={monthCursor.getMonth()}
               onChange={(event) =>
                 setMonthCursor(new Date(monthCursor.getFullYear(), Number(event.target.value), 1))
               }
             >
-              {MONTH_LABELS.map((label, month) => (
+              {monthLabels.map((label, month) => (
                 <option key={label} value={month}>
                   {label}
                 </option>
               ))}
             </select>
             <select
-              aria-label="Año"
+              aria-label={copy.year}
               className="gafa-datepicker__select"
               value={monthCursor.getFullYear()}
               onChange={(event) => setMonthCursor(new Date(Number(event.target.value), monthCursor.getMonth(), 1))}
@@ -121,14 +130,14 @@ export function MonthCalendar({
           type="button"
           disabled={!canNextMonth}
           onClick={() => setMonthCursor(nextMonth)}
-          aria-label="Mes siguiente"
+          aria-label={copy.nextMonth}
         >
           <Chevron direction="right" />
         </button>
       </div>
 
       <div className="gafa-datepicker__weekdays" aria-hidden="true">
-        {WEEKDAY_HEADERS.map((day, index) => (
+        {weekdays.map((day, index) => (
           <span key={index}>{day}</span>
         ))}
       </div>

@@ -11,6 +11,7 @@ import {
   parseCatalogToken,
 } from "/configModel.js?v=ratings-hub-1";
 import { h, ratingComment } from "/dom.js?v=ratings-xss-1";
+import { resolveLoginCopy } from "/loginCopy.js";
 
 const root = document.getElementById("root");
 
@@ -286,9 +287,10 @@ function render() {
 }
 
 function renderLogin() {
+  const copy = resolveLoginCopy(navigator.languages ?? [navigator.language]);
   return h(
     "section",
-    { class: "login" },
+    { class: "login", lang: copy.lang },
     h(
       "form",
       {
@@ -305,26 +307,26 @@ function renderLogin() {
           } catch (error) {
             state.error =
               error.message === "missing_admin_password"
-                ? "Falta la contraseña del Hub en este entorno."
-                : "Esa contraseña no entra.";
+                ? copy.missing
+                : copy.invalid;
             render();
           }
         },
       },
       h("div", { class: "login-kicker" }, "Buq"),
       h("h1", {}, "Hub"),
-      h("p", {}, "El tablero de lo que está pasando en el SDK. Sitios, reservas, compras — con nombres, no con IDs."),
-      h("label", { for: "admin-password" }, "Contraseña"),
+      h("p", {}, copy.description),
+      h("label", { for: "admin-password" }, copy.label),
       h("input", {
         id: "admin-password",
         name: "password",
         type: "password",
         autocomplete: "current-password",
-        placeholder: "Tu llave de operación",
+        placeholder: copy.placeholder,
       }),
-      state.env && state.env !== "production" ? h("p", { class: "muted" }, "Local: buq-hub-dev") : null,
-      h("p", { class: "error" }, state.error),
-      h("button", { class: "btn wide", type: "submit" }, "Entrar"),
+      state.env && state.env !== "production" ? h("p", { class: "muted" }, copy.local) : null,
+      state.error ? h("p", { class: "error", role: "alert" }, state.error) : null,
+      h("button", { class: "btn wide", type: "submit" }, copy.submit),
     ),
   );
 }

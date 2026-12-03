@@ -101,7 +101,7 @@ describe("Reservado con Cancelar", () => {
     await waitFor(() => expect(status.textContent).toBe("Cancelamos tu reserva."));
     expect(getToasts()).toEqual([]);
     expect(post).toHaveBeenCalledExactlyOnceWith("https://example.test/api/me/brand/fitspin-cancun/reservation-future/4/cancel", expect.objectContaining({ method: "POST" }));
-    expect(await screen.findByText("2/10 lugares")).toBeTruthy();
+    expect(await screen.findByText("2 lugares")).toBeTruthy();
     expect(screen.queryByText("Reservado · Lugar 4")).toBeNull();
   });
 
