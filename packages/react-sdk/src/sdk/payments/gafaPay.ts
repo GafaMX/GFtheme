@@ -21,6 +21,8 @@
 export type GafaPayLineItem = {
   name: string;
   unitPrice: number;
+  /** Legacy GafaPay expects this to match the unit price. */
+  totalPrice?: number;
   quantity: number;
   product_type: string;
   product_id: number;

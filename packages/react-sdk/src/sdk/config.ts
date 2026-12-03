@@ -117,6 +117,7 @@ export const sdkConfigSchema = z
     environment: z.string().optional(),
     /** Script de GafaPayFront (Stripe/PayPal). Default: el del entorno. */
     gafaPayFrontUrl: z.string().optional(),
+    minimumCardCharge: z.number().nonnegative().optional(),
     /**
      * SDK Hub (ingest + admin). Default del entorno: hub.buq.partners.
      * Nunca es GAFA_FIT_URL. Local: http://127.0.0.1:8787
@@ -205,6 +206,7 @@ const legacyOptionsSchema = z
     CAPTCHA_SECRET_KEY: z.string().optional(),
     BUQ_ENV: z.string().optional(),
     GAFAPAY_FRONT_URL: z.string().optional(),
+    MINIMUM_CARD_CHARGE: z.number().nonnegative().optional(),
     HUB_URL: z.string().optional(),
     ANALYTICS: z.union([z.boolean(), z.string()]).optional(),
     SHOW_MEMBERSHIP_OPTIONS: z.union([z.boolean(), z.string(), z.number()]).optional(),
@@ -257,6 +259,7 @@ export function legacyOptionsToConfig(input: unknown): GafaSdkConfig {
     captchaSecretKey: legacyOptions.CAPTCHA_SECRET_KEY ?? raw.captchaSecretKey,
     environment: legacyOptions.BUQ_ENV,
     gafaPayFrontUrl: legacyOptions.GAFAPAY_FRONT_URL,
+    minimumCardCharge: legacyOptions.MINIMUM_CARD_CHARGE,
     hubUrl: legacyOptions.HUB_URL,
     analyticsEnabled: parseAnalyticsFlag(legacyOptions.ANALYTICS),
     showMembershipOptions: coerceFlag(legacyOptions.SHOW_MEMBERSHIP_OPTIONS),

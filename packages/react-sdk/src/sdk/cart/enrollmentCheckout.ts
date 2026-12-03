@@ -18,6 +18,7 @@ export type EnrollmentReservatePayload = {
   recurring: boolean;
   subscriptionId: string | number | null;
   discountCode: string | null;
+  usedStoreCredit?: number;
   subscribe: boolean;
   setPayment: boolean;
 };
@@ -28,6 +29,8 @@ export type SplitEnrollmentResult = {
   enrollmentAttempted: boolean;
   membershipPayment: GafaPaySuccess;
   enrollmentPayment?: GafaPaySuccess;
+  membershipTotal?: number;
+  enrollmentTotal?: number;
   warning?: string;
   log?: string;
   notice?: EnrollmentChargeFailedNotice;
@@ -40,6 +43,8 @@ export async function runSplitEnrollmentCheckout(input: {
   reservate: (payload: EnrollmentReservatePayload) => Promise<unknown>;
   chargeEnrollment: () => Promise<GafaPaySuccess>;
   discountCode?: string | null;
+  membershipStoreCredit?: number;
+  enrollmentStoreCredit?: number;
   saveCard?: boolean;
   autoRenew?: boolean;
   language?: string;
@@ -57,17 +62,23 @@ export async function runSplitEnrollmentCheckout(input: {
   const enrollmentLines = input.lines.filter((line) => isEnrollmentLine(line, input.config));
   const enrollmentLine = enrollmentLines[0];
 
-  await retryReservate((attempt) =>
+  const membershipCredit = input.membershipStoreCredit ?? 0;
+  const enrollmentCredit = input.enrollmentStoreCredit ?? 0;
+  const registerMembership = (attempt: number) =>
     input.reservate({
       lines: membershipLines,
       paymentData: input.membershipPayment.message,
       recurring: Boolean(input.membershipPayment.recurringPayment),
       subscriptionId: input.membershipPayment.subscriptionId ?? null,
       discountCode: attempt === 0 ? input.discountCode ?? null : null,
+      ...(membershipCredit > 0 ? { usedStoreCredit: membershipCredit } : {}),
       subscribe: input.autoRenew ?? true,
       setPayment: input.saveCard ?? true,
-    }),
-  );
+    });
+  const membershipResult = membershipCredit > 0
+    ? await registerMembership(0)
+    : await retryReservate(registerMembership);
+  const membershipTotal = typeof membershipResult === "number" ? membershipResult : undefined;
 
   if (!enrollmentLine || enrollmentLine.price * enrollmentLine.amount <= 0) {
     return {
@@ -75,34 +86,42 @@ export async function runSplitEnrollmentCheckout(input: {
       enrollmentOk: true,
       enrollmentAttempted: false,
       membershipPayment: input.membershipPayment,
+      membershipTotal,
     };
   }
 
   const wait = input.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   let lastError: unknown;
+  const covered = enrollmentCredit >= enrollmentLine.price * enrollmentLine.amount;
   for (let attempt = 0; attempt < ENROLLMENT_CHARGE_ATTEMPTS; attempt += 1) {
+    let registeringWithCredit = false;
     try {
-      const enrollmentPayment = await input.chargeEnrollment();
-      await retryReservate(() =>
+      const enrollmentPayment = covered ? undefined : await input.chargeEnrollment();
+      const registerEnrollment = () =>
         input.reservate({
           lines: [enrollmentLine],
-          paymentData: enrollmentPayment.message,
+          paymentData: enrollmentPayment?.message,
           recurring: false,
           subscriptionId: null,
           discountCode: null,
+          ...(enrollmentCredit > 0 ? { usedStoreCredit: enrollmentCredit } : {}),
           subscribe: false,
           setPayment: false,
-        }),
-      );
+        });
+      registeringWithCredit = enrollmentCredit > 0;
+      const result = registeringWithCredit ? await registerEnrollment() : await retryReservate(registerEnrollment);
       return {
         membershipOk: true,
         enrollmentOk: true,
         enrollmentAttempted: true,
         membershipPayment: input.membershipPayment,
         enrollmentPayment,
+        membershipTotal,
+        enrollmentTotal: typeof result === "number" ? result : undefined,
       };
     } catch (error) {
       lastError = error;
+      if (registeringWithCredit) break;
       if (attempt + 1 < ENROLLMENT_CHARGE_ATTEMPTS) await wait(400);
     }
   }
@@ -122,6 +141,7 @@ export async function runSplitEnrollmentCheckout(input: {
     enrollmentOk: false,
     enrollmentAttempted: true,
     membershipPayment: input.membershipPayment,
+    membershipTotal,
     warning: notice.message,
     log: notice.log,
     notice,
