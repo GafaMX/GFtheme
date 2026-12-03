@@ -85,9 +85,11 @@ de overlays ni `MutationObserver`.
 
 Si Instagram, Facebook u otro navegador integrado bloquea el almacenamiento web, el calendario y el SDK siguen funcionando. La sesión de acceso, las preferencias y otros datos del SDK se guardan en memoria para la página actual. Al recargar, es posible que tengas que iniciar sesión de nuevo.
 
-El aviso «Abrir en tu navegador» aparece en Instagram o Facebook/Messenger, o cuando falla la prueba de almacenamiento. Usa el idioma del estudio. En Android ofrece abrir la página en Chrome. En iPhone y iPad indica cómo abrirla en Safari desde el menú de la aplicación. En páginas con contenedores de widgets, el loader usa los mismos criterios si tras nueve segundos no se ha montado ningún widget. Si cierras el aviso, se oculta durante la sesión o, cuando el almacenamiento está bloqueado, hasta que recargues la página.
+El aviso «Abrir en tu navegador» aparece en Instagram o Facebook/Messenger, o cuando falla la prueba de almacenamiento. Usa el idioma del estudio. En Android ofrece abrir la página en Chrome. En iPhone y iPad indica cómo abrirla en Safari desde el menú de la aplicación. En páginas con contenedores de widgets, el loader usa los mismos criterios si tras nueve segundos no se ha montado ningún widget. El aviso cerrado se oculta durante la sesión. Si el almacenamiento está bloqueado, una cookie propia lo oculta durante un día. Si tampoco se permiten cookies, se oculta en la página actual. El aviso se ubica encima de la navegación fija inferior. Usa `data-gafa-bottom-dock` para identificar una barra fija personalizada sin rol de navegación.
 
-El aviso se oculta cuando `TOKENMOVIL` tiene un valor. Si buq-app o una app de estudio carga el SDK sin `TOKENMOVIL`, agrega `"disableOpenInBrowserBanner": true` al JSON de `data-gafa-options` o `data-gf-options` de la página que usa la app. Así el loader puede respetar la opción aunque el bundle aún no haya cargado. Con `createGafaSdk`, pasa `disableOpenInBrowserBanner: true` en la configuración.
+Si buq-app o una app de estudio comparte la URL con el sitio público, inyecta `window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true;` en el WebView junto con el token de SSO. Usa un UserScript al inicio del documento cuando sea posible. El SDK respeta el flag al montar y el loader lo vuelve a leer al cumplirse los nueve segundos.
+
+Las páginas exclusivas de la app pueden incluir `"disableOpenInBrowserBanner": true` en el JSON de `data-gf-options` o `data-gafa-options`. Con `createGafaSdk`, pasa `disableOpenInBrowserBanner: true` en la configuración de la app. Limita la opción a la app para conservar el aviso en Instagram para los visitantes del sitio público.
 
 ## Entornos de API
 

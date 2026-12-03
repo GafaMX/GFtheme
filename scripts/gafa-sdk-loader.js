@@ -48,6 +48,7 @@
 
   var BANNER_DISMISS_KEY = "gafa-sdk:browser-banner-dismissed";
   var BANNER_DISMISS_ATTR = "data-gafa-browser-banner-dismissed";
+  var BANNER_DISMISS_COOKIE = "gf_oib_dismissed=1; Path=/; Max-Age=86400; SameSite=Lax";
 
   function readHostOptions() {
     var node = document.querySelector("[data-gafa-options]") || document.querySelector("[data-gf-options]");
@@ -103,24 +104,78 @@
       document.querySelector('[data-gafa-sdk-root="1"] > .gafa-sdk');
   }
 
+  function wasBannerDismissed() {
+    if (document.documentElement.hasAttribute(BANNER_DISMISS_ATTR)) return true;
+    try {
+      if (window.sessionStorage.getItem(BANNER_DISMISS_KEY) === "1") return true;
+    } catch (e) {}
+    try {
+      return /(?:^|;\s*)gf_oib_dismissed=1(?:;|$)/.test(document.cookie);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function rememberBannerDismissal() {
+    try {
+      var storage = window.sessionStorage;
+      storage.setItem(BANNER_DISMISS_KEY, "1");
+      if (storage.getItem(BANNER_DISMISS_KEY) === "1") return;
+    } catch (e) {}
+    try {
+      document.cookie = BANNER_DISMISS_COOKIE;
+    } catch (e) {}
+  }
+
+  function shouldShowOpenInBrowserBanner(ua, options, config) {
+    if (
+      window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ === true ||
+      options.disableOpenInBrowserBanner === true ||
+      (config && config.disableOpenInBrowserBanner === true) ||
+      wasBannerDismissed() ||
+      document.querySelector('[data-gafa-browser-banner="sdk"] .gafa-browser-banner')
+    ) return false;
+    return isInAppBrowser(ua) || !canUseStorage("localStorage") || !canUseStorage("sessionStorage");
+  }
+
+  // Keep this in sync with watchBottomDock in browserBanner.ts.
+  function watchBottomDock(host) {
+    function update() {
+      var height = document.documentElement.clientHeight || window.innerHeight;
+      var offset = 0;
+      var docks = document.querySelectorAll("nav, [role='navigation'], [data-gafa-bottom-dock], .gafa-concierge-bar");
+      Array.prototype.forEach.call(docks, function (dock) {
+        var rect = dock.getBoundingClientRect();
+        if (!rect.height || rect.top < height / 2) return;
+        for (var element = dock; element && element !== document.body; element = element.parentElement) {
+          var style = window.getComputedStyle(element);
+          if ((style.position === "fixed" || style.position === "sticky") && style.bottom !== "auto") {
+            offset = Math.max(offset, height - rect.top);
+            break;
+          }
+        }
+      });
+      host.style.setProperty("--gafa-banner-dock-offset", offset + "px");
+    }
+
+    var observer = new MutationObserver(update);
+    observer.observe(document.body, { subtree: true, childList: true });
+    window.addEventListener("resize", update);
+    update();
+    return function () {
+      observer.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }
+
   function showTimeoutBanner() {
     if (!document.body || !hasSdkMountPoint() || sdkHasMounted()) return;
     var sdk = window.GafaThemeSDK;
     var config = sdk && sdk.config;
     var options = readHostOptions();
-    if (
-      options.disableOpenInBrowserBanner === true ||
-      (typeof options.TOKENMOVIL === "string" && options.TOKENMOVIL.trim()) ||
-      (config && (config.disableOpenInBrowserBanner === true ||
-        (typeof config.tokenMovil === "string" && config.tokenMovil.trim())))
-    ) return;
     var html = document.documentElement;
     var ua = window.navigator.userAgent;
-    if (!isInAppBrowser(ua) && canUseStorage("localStorage") && canUseStorage("sessionStorage")) return;
-    if (html.hasAttribute(BANNER_DISMISS_ATTR) || document.querySelector('[data-gafa-browser-banner="sdk"] .gafa-browser-banner')) return;
-    try {
-      if (window.sessionStorage.getItem(BANNER_DISMISS_KEY) === "1") return;
-    } catch (e) {}
+    if (!shouldShowOpenInBrowserBanner(ua, options, config)) return;
 
     // The bundle (and its translations and styles) may never have loaded.
     var language = String((config && config.language) || options.language || html.lang).trim().toLowerCase().slice(0, 2);
@@ -152,16 +207,20 @@
 
     var theme = (config && config.theme) || options.THEME || {};
     var colors = theme.colors || {};
+    var host = document.createElement("div");
+    host.setAttribute("data-gafa-browser-banner", "loader");
+    host.style.cssText =
+      "position:fixed;z-index:1000;left:0;right:0;bottom:var(--gafa-banner-dock-offset,0px);" +
+      "width:calc(100% - 24px);max-width:420px;margin:0 auto;padding-bottom:8px;" +
+      "padding-bottom:max(8px,env(safe-area-inset-bottom,0px));pointer-events:none";
+
     var banner = document.createElement("section");
-    banner.setAttribute("data-gafa-browser-banner", "loader");
     banner.setAttribute("role", "region");
     banner.setAttribute("aria-label", copy.title);
     banner.lang = language;
     banner.style.cssText =
-      "position:fixed;z-index:1000;left:0;right:0;bottom:12px;bottom:max(12px,env(safe-area-inset-bottom));" +
-      "width:calc(100% - 24px);max-width:420px;margin:0 auto;box-sizing:border-box;" +
-      "display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px;" +
-      "padding:14px 10px 14px 16px;font:inherit;font-size:14px;line-height:1.45;" +
+      "display:flex;align-items:center;gap:6px;box-sizing:border-box;pointer-events:auto;" +
+      "padding:4px 6px 4px 12px;font:inherit;font-size:14px;line-height:1.35;" +
       "color:var(--gafa-color-text,var(--sdk-text-color,var(--gafa-banner-text,CanvasText)));" +
       "background:var(--gafa-color-surface,var(--sdk-background-color,var(--gafa-banner-surface,Canvas)));" +
       "border:1px solid var(--gafa-color-border,var(--sdk-border-color,var(--gafa-banner-border,currentColor)));" +
@@ -178,10 +237,12 @@
     });
 
     var content = document.createElement("div");
+    content.style.cssText = "flex:1;min-width:0";
     var title = document.createElement("strong");
     title.textContent = copy.title;
-    title.style.fontSize = "16px";
+    title.style.fontSize = "15px";
     content.appendChild(title);
+    banner.appendChild(content);
     var location = window.location;
     var isIOS = /\b(?:iPhone|iPad|iPod)\b/i.test(ua) ||
       (/\bMacintosh\b/i.test(ua) && window.navigator.maxTouchPoints > 1);
@@ -191,16 +252,16 @@
       action.href = "intent://" + location.host + location.pathname + location.search + location.hash +
         "#Intent;scheme=" + location.protocol.slice(0, -1) + ";package=com.android.chrome;end";
       action.textContent = copy.android;
-      action.style.cssText = "display:flex;width:fit-content;align-items:center;min-height:44px;min-width:44px;" +
-        "padding:0 12px;margin-top:8px;color:inherit;border:1px solid currentColor;border-radius:8px;font-weight:600";
-      content.appendChild(action);
+      action.style.cssText = "display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;" +
+        "max-width:44%;padding:0 9px;text-align:center;color:inherit;border:1px solid currentColor;" +
+        "border-radius:8px;font-weight:600";
+      banner.appendChild(action);
     } else {
       var instruction = document.createElement("p");
       instruction.textContent = isIOS ? copy.ios : copy.generic;
-      instruction.style.margin = "4px 0 0";
+      instruction.style.margin = "2px 0 0";
       content.appendChild(instruction);
     }
-    banner.appendChild(content);
 
     var close = document.createElement("button");
     close.type = "button";
@@ -214,13 +275,12 @@
     });
     function remove() {
       observer.disconnect();
-      banner.remove();
+      stopWatchingDock();
+      host.remove();
     }
     function dismiss() {
-      try {
-        window.sessionStorage.setItem(BANNER_DISMISS_KEY, "1");
-      } catch (e) {}
-      // Remember the dismissal on this page even without native storage.
+      rememberBannerDismissal();
+      // Remember the dismissal on this page even when storage and cookies fail.
       html.setAttribute(BANNER_DISMISS_ATTR, "");
       remove();
     }
@@ -228,7 +288,9 @@
     banner.addEventListener("keydown", function (event) {
       if (event.key === "Escape") dismiss();
     });
-    document.body.appendChild(banner);
+    host.appendChild(banner);
+    document.body.appendChild(host);
+    var stopWatchingDock = watchBottomDock(host);
     observer.observe(html, { childList: true, subtree: true, attributes: true, attributeFilter: [BANNER_DISMISS_ATTR] });
   }
 
