@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type Ref } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { WidgetShell } from "./WidgetShell";
 import { CloseIcon } from "./sdkIcons";
@@ -11,7 +11,7 @@ import type { CaptchaProvider } from "../captcha/CaptchaProvider";
 import { RemoteImage, useRemoteImageEnabled } from "../images/ImagesProvider";
 import { readStoredToken, subscribeToAuthChanges } from "../client/tokenStorage";
 import { reservationShowsSeatMapLayout } from "../client/seatMapHint";
-import { fullClassAction, getAvailabilityText, isSoldOut, offersWaitlist, showsWaitlistPill, spotsLeft } from "../client/meetingAvailability";
+import { fullClassAction, getAvailabilityText, isSoldOut, offersWaitlist, showsWaitlistPill } from "../client/meetingAvailability";
 import { staffLabel } from "../client/staffLabel";
 import {
   buildInvitedData,
@@ -62,7 +62,6 @@ import {
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ToastHost } from "../toast/ToastHost";
 import { meetingCardHooks } from "./calendarMeetingCard";
-import { calendarCopy } from "./calendarCopy";
 import {
   addDays,
   daysInRange,
@@ -101,7 +100,6 @@ import { FilterMultiSelect } from "./FilterMultiSelect";
 export type CalendarWidgetProps = {
   client?: GafaClient;
   language?: string;
-  locale?: string;
   /** Necesario solo para permitir registro dentro del flujo de reserva. */
   captcha?: CaptchaProvider;
   limit?: number;
@@ -166,7 +164,6 @@ type CalendarFiltersState = {
 export function CalendarWidget({
   client,
   language,
-  locale: localeProp,
   captcha,
   filters: filtersProp = {},
   limit,
@@ -190,8 +187,6 @@ export function CalendarWidget({
   const queryClient = useQueryClient();
   const lang = parseSdkLang(language);
   const copy = bookedCopy[lang];
-  const labels = calendarCopy[lang];
-  const locale = calendarLocale(localeProp ?? language, lang);
   const serviceQuery = readCalendarServiceQueryFromWindow();
   const serviceFallbackId = serviceQuery.serviceId ?? filters.serviceId;
   const serviceFallbackName = serviceQuery.serviceName ?? filters.serviceName;
@@ -218,9 +213,7 @@ export function CalendarWidget({
   } | null>(null);
   const [cancelFeedback, setCancelFeedback] = useState<(CancellationFeedback & { meetingId: number }) | null>(null);
   const dateButtonRef = useRef<HTMLButtonElement>(null);
-  const [view, setView] = useState<CalendarView>(() =>
-    allowViewChange && typeof window !== "undefined" && window.innerWidth < 640 ? "day" : initialView,
-  );
+  const [view, setView] = useState<CalendarView>(initialView);
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>("all");
   const [anchorIso, setAnchorIso] = useState(() => toIsoDate(new Date()));
 
@@ -956,7 +949,7 @@ export function CalendarWidget({
 
   const viewToggle =
     allowViewChange ? (
-      <div className="gafa-segmented gafa-segmented--compact" role="group" aria-label={labels.view}>
+      <div className="gafa-segmented gafa-segmented--compact" role="group" aria-label="Vista del calendario">
         <button
           type="button"
           aria-pressed={view === "day"}
@@ -965,10 +958,10 @@ export function CalendarWidget({
             setView("day");
           }}
         >
-          {labels.day}
+          Día
         </button>
         <button type="button" aria-pressed={view === "week"} onClick={() => setView("week")}>
-          {labels.week}
+          Semana
         </button>
       </div>
     ) : null;
@@ -997,7 +990,6 @@ export function CalendarWidget({
     ) : (
       <DayColumn
         date={anchor}
-        locale={locale}
         loading={isUpdating}
         meetings={meetingsByIsoDay.get(toIsoDate(anchor)) ?? []}
         onSelect={openMeeting}
@@ -1011,8 +1003,6 @@ export function CalendarWidget({
         dateButtonRef={dateButtonRef}
         anchor={anchor}
         range={range}
-        lang={lang}
-        locale={locale}
         view={view}
         viewToggle={viewToggle}
         bookableDays={bookableDays}
@@ -1093,7 +1083,6 @@ export function CalendarWidget({
                 key={toIsoDate(day)}
                 compact
                 date={day}
-                locale={locale}
                 loading={isUpdating}
                 meetings={meetingsByIsoDay.get(toIsoDate(day)) ?? []}
                 onSelect={openMeeting}
@@ -1161,8 +1150,6 @@ function CalendarToolbar({
   dateButtonRef,
   anchor,
   range,
-  lang,
-  locale,
   view,
   viewToggle,
   bookableDays,
@@ -1180,8 +1167,6 @@ function CalendarToolbar({
   dateButtonRef: Ref<HTMLButtonElement>;
   anchor: Date;
   range: DateRange;
-  lang: SdkLang;
-  locale: string;
   view: CalendarView;
   viewToggle: React.ReactNode;
   bookableDays: Set<string>;
@@ -1198,7 +1183,6 @@ function CalendarToolbar({
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const pickerRef = useRef<HTMLDivElement>(null);
-  const labels = calendarCopy[lang];
 
   useEffect(() => {
     if (!pickerOpen) return;
@@ -1212,8 +1196,8 @@ function CalendarToolbar({
   // Corto a proposito: en movil "Martes, 11 de agosto" se comia toda una fila.
   const label =
     view === "day"
-      ? new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short" }).format(anchor)
-      : formatRangeLabel(range, locale);
+      ? new Intl.DateTimeFormat("es-MX", { weekday: "short", day: "numeric", month: "short" }).format(anchor)
+      : formatRangeLabel(range);
 
   // El estado "seleccionado" de Hoy solo aplica en vista dia: en semana el
   // boton es solo un atajo para volver, no un estado.
@@ -1233,7 +1217,7 @@ function CalendarToolbar({
             type="button"
             disabled={!canGoPrev}
             onClick={onPrev}
-            aria-label={labels.previous[view]}
+            aria-label={view === "day" ? "Día anterior" : "Semana anterior"}
           >
             <ChevronIcon direction="left" />
           </button>
@@ -1242,8 +1226,8 @@ function CalendarToolbar({
             type="button"
             disabled={!canGoNext}
             onClick={onNext}
-            aria-label={labels.next[view]}
-            title={canGoNext ? undefined : labels.noMoreDates}
+            aria-label={view === "day" ? "Día siguiente" : "Semana siguiente"}
+            title={canGoNext ? undefined : "La ubicación aún no publica horarios más adelante"}
           >
             <ChevronIcon direction="right" />
           </button>
@@ -1252,9 +1236,9 @@ function CalendarToolbar({
             type="button"
             aria-pressed={viewingToday}
             onClick={onToday}
-            title={viewingToday ? labels.viewingToday : labels.backToToday}
+            title={viewingToday ? "Estás viendo hoy" : "Volver a hoy"}
           >
-            {labels.today}
+            Hoy
           </button>
         </div>
 
@@ -1265,23 +1249,21 @@ function CalendarToolbar({
             type="button"
             aria-expanded={pickerOpen}
             aria-haspopup="dialog"
-            title={labels.chooseDate}
+            title="Elegir fecha"
             onClick={() => setPickerOpen((open) => !open)}
           >
             <CalendarIcon />
-            <strong aria-live="polite">{capitalizeFirst(label, locale)}</strong>
+            <strong aria-live="polite">{label}</strong>
           </button>
           {/* Spinner de ancho fijo: el texto "actualizando..." hacia brincar
               la fila a tres lineas mientras cargaba. */}
           {isRefreshing ? (
-            <span className="gafa-toolbar-spinner" role="status" aria-label={labels.refreshing} />
+            <span className="gafa-toolbar-spinner" role="status" aria-label="Actualizando" />
           ) : null}
 
           {pickerOpen ? (
             <DatePickerPopover
               anchor={anchor}
-              lang={lang}
-              locale={locale}
               bookableDays={bookableDays}
               minIso={minIso}
               maxIso={maxIso}
@@ -1305,26 +1287,20 @@ function CalendarToolbar({
  */
 function DatePickerPopover({
   anchor,
-  lang,
-  locale,
   bookableDays,
   minIso,
   maxIso,
   onPick,
 }: {
   anchor: Date;
-  lang: SdkLang;
-  locale: string;
   bookableDays: Set<string>;
   minIso: string;
   maxIso: string;
   onPick(iso: string): void;
 }) {
   return (
-    <div className="gafa-datepicker" role="dialog" aria-label={calendarCopy[lang].chooseDate}>
+    <div className="gafa-datepicker" role="dialog" aria-label="Elegir fecha">
       <MonthCalendar
-        lang={lang}
-        locale={locale}
         selectedIso={toIsoDate(anchor)}
         minIso={minIso}
         maxIso={maxIso}
@@ -1332,7 +1308,7 @@ function DatePickerPopover({
         isDayMarked={(iso) => bookableDays.has(iso)}
         onPick={onPick}
       />
-      <p className="gafa-datepicker__hint">{calendarCopy[lang].dateHint}</p>
+      <p className="gafa-datepicker__hint">Solo los días con clases se pueden elegir.</p>
     </div>
   );
 }
@@ -1363,7 +1339,6 @@ function ChevronIcon({ direction }: { direction: "left" | "right" }) {
 
 function DayColumn({
   date,
-  locale,
   meetings,
   onSelect,
   compact = false,
@@ -1372,7 +1347,6 @@ function DayColumn({
   showWeekMeetingNotes = false,
 }: {
   date: Date;
-  locale: string;
   meetings: Meeting[];
   onSelect(meeting: Meeting): void;
   compact?: boolean;
@@ -1380,7 +1354,7 @@ function DayColumn({
   loading?: boolean;
   showWeekMeetingNotes?: boolean;
 }) {
-  const weekday = new Intl.DateTimeFormat(locale, { weekday: compact ? "short" : "long" }).format(date);
+  const weekday = new Intl.DateTimeFormat("es-MX", { weekday: compact ? "short" : "long" }).format(date);
 
   // Igual que en la vista de dia: lo reservable ARRIBA y lo finalizado al
   // fondo, para ver la primera clase disponible sin scrollear entre lo que
@@ -1512,7 +1486,6 @@ function MeetingCard({
   showWeekMeetingNotes?: boolean;
 }) {
   const booked = useContext(BookedMeetingActions);
-  const lang = booked?.lang ?? "es";
   const soldOut = isSoldOut(meeting);
   const waitlist = showsWaitlistPill(meeting);
   const duration = getDurationMinutes(meeting);
@@ -1530,7 +1503,6 @@ function MeetingCard({
   const inlineWeekNotes = compact && showWeekMeetingNotes;
   const showInlineNotes = Boolean(notes) && (!compact || inlineWeekNotes);
   const showInfoTip = Boolean(notes) && compact && !inlineWeekNotes;
-  const name = meeting.service?.name ?? meeting.serviceName ?? meeting.name;
 
   const spots = meeting.bookedSpots ?? [];
   const showBookedFooter = Boolean(booked && !passed && spots.length);
@@ -1546,10 +1518,11 @@ function MeetingCard({
         />
         <span className="gafa-meeting-card__top">
           <span className="gafa-meeting-time">{formatTime(getMeetingStart(meeting), meeting.timezone)}</span>
+          {showInfoTip && notes ? <MeetingExtraHint text={notes} /> : null}
           {duration && !compact ? <span className="gafa-meeting-duration">{duration} min</span> : null}
         </span>
 
-        <span className="gafa-meeting-name">{name}</span>
+        <span className="gafa-meeting-name">{meeting.service?.name ?? meeting.serviceName ?? meeting.name}</span>
         {showInlineNotes ? <span className="gafa-meeting-desc">{notes}</span> : null}
 
         <span className="gafa-meeting-detail gafa-meeting-staff">
@@ -1564,9 +1537,9 @@ function MeetingCard({
         ) : null}
 
         {passed ? (
-          <span className="gafa-availability-pill gafa-availability-pill--passed">{calendarCopy[lang].finished}</span>
+          <span className="gafa-availability-pill gafa-availability-pill--passed">Finalizada</span>
         ) : showBookedFooter ? null : (
-          <AvailabilityPill meeting={meeting} lang={lang} />
+          <AvailabilityPill meeting={meeting} compact={compact} />
         )}
     </>
   );
@@ -1582,26 +1555,22 @@ function MeetingCard({
     "data-compact": compact ? "true" : undefined,
     "data-has-photo": showsPhoto ? "true" : undefined,
     "data-week-notes": inlineWeekNotes && notes ? "inline" : undefined,
-    "data-has-info": showInfoTip ? "true" : undefined,
   };
 
-  if (showBookedFooter || showInfoTip) {
+  if (showBookedFooter && booked) {
     return (
-      <article {...attrs} data-booked={showBookedFooter ? "true" : undefined}>
-        <button className="gafa-meeting-card__open" type="button" disabled={passed} onClick={() => onSelect(meeting)}>
+      <article {...attrs} data-booked="true">
+        <button className="gafa-meeting-card__open" type="button" onClick={() => onSelect(meeting)}>
           {body}
         </button>
-        {showInfoTip && notes ? <MeetingExtraHint text={notes} label={calendarCopy[lang].info(name)} /> : null}
-        {showBookedFooter && booked ? (
-          <BookedMeetingFooter
-            spots={spots}
-            lang={booked.lang}
-            compact={compact}
-            busy={booked.busy}
-            onCancel={(next) => booked.onCancel(meeting, next)}
-            onManage={() => booked.onManage(meeting)}
-          />
-        ) : null}
+        <BookedMeetingFooter
+          spots={spots}
+          lang={booked.lang}
+          compact={compact}
+          busy={booked.busy}
+          onCancel={(next) => booked.onCancel(meeting, next)}
+          onManage={() => booked.onManage(meeting)}
+        />
       </article>
     );
   }
@@ -1613,34 +1582,17 @@ function MeetingCard({
   );
 }
 
-function MeetingExtraHint({ text, label }: { text: string; label: string }) {
-  const [open, setOpen] = useState(false);
-  const tipId = useId();
-
+function MeetingExtraHint({ text }: { text: string }) {
   return (
-    <>
-      <button
-        type="button"
-        className="gafa-meeting-extra"
-        aria-label={label}
-        aria-expanded={open}
-        aria-controls={tipId}
-        aria-describedby={open ? tipId : undefined}
-        onClick={() => setOpen((shown) => !shown)}
-        onBlur={() => setOpen(false)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && open) {
-            event.stopPropagation();
-            setOpen(false);
-          }
-        }}
-      >
-        <span className="gafa-meeting-extra__mark" aria-hidden="true">i</span>
-      </button>
-      <span id={tipId} className="gafa-meeting-extra__tip" hidden={!open}>
+    <span className="gafa-meeting-extra">
+      <span className="gafa-sr-only">{text}</span>
+      <span className="gafa-meeting-extra__mark" aria-hidden="true">
+        i
+      </span>
+      <span className="gafa-meeting-extra__tip" aria-hidden="true">
         {text}
       </span>
-    </>
+    </span>
   );
 }
 
@@ -1925,25 +1877,17 @@ function LocationIcon() {
   );
 }
 
-function calendarLocale(value: string | undefined, fallback: SdkLang): string {
-  if (!value?.trim()) return fallback;
-  try {
-    return Intl.DateTimeFormat.supportedLocalesOf(value.trim().replace(/_/g, "-"))[0] ?? fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function capitalizeFirst(value: string, locale: string): string {
-  return value.replace(/^./u, (letter) => letter.toLocaleUpperCase(locale));
-}
-
-function formatRangeLabel(range: DateRange, locale: string): string {
-  const formatter: Intl.DateTimeFormat & { formatRange?(start: Date, end: Date): string } =
-    new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" });
+function formatRangeLabel(range: DateRange): string {
   const from = parseIsoDate(range.from);
   const to = parseIsoDate(range.to);
-  return formatter.formatRange?.(from, to) ?? `${formatter.format(from)} – ${formatter.format(to)}`;
+  const sameMonth = from.getMonth() === to.getMonth();
+  const monthShort = new Intl.DateTimeFormat("es-MX", { month: "short" });
+
+  if (sameMonth) {
+    return `${from.getDate()}–${to.getDate()} ${monthShort.format(from)}`;
+  }
+
+  return `${from.getDate()} ${monthShort.format(from)} – ${to.getDate()} ${monthShort.format(to)}`;
 }
 
 type ReservationStep = "detail" | "processing" | "done";
@@ -3122,29 +3066,30 @@ function availabilityLevel(available: number, capacity: number): "green" | "yell
   return "red";
 }
 
-function AvailabilityPill({ meeting, lang }: { meeting: Meeting; lang: SdkLang }) {
+function AvailabilityPill({ meeting, compact = false }: { meeting: Meeting; compact?: boolean }) {
+  const lang = useContext(BookedMeetingActions)?.lang ?? "es";
   if (meeting.isReserved) {
     return <span className="gafa-availability-pill gafa-availability-pill--reserved">{bookedCopy[lang].booked}</span>;
   }
 
   if (showsWaitlistPill(meeting)) {
-    return <span className="gafa-availability-pill gafa-availability-pill--waitlist">{calendarCopy[lang].waitlist}</span>;
+    return <span className="gafa-availability-pill gafa-availability-pill--waitlist">Waitlist</span>;
   }
 
-  if (isSoldOut(meeting)) {
-    return <span className="gafa-availability-pill gafa-availability-pill--sold-out">{calendarCopy[lang].full}</span>;
-  }
-
-  const available = spotsLeft(meeting);
-  if (available !== undefined && available > 0) {
+  if (typeof meeting.available === "number" && meeting.available > 0 && typeof meeting.capacity === "number") {
     return (
-      <span className="gafa-availability-pill" data-level={meeting.capacity == null ? undefined : availabilityLevel(available, meeting.capacity)}>
-        {bookedCopy[lang].spots(available)}
+      <span className="gafa-availability-pill" data-level={availabilityLevel(meeting.available, meeting.capacity)}>
+        {meeting.available}/{meeting.capacity}
+        {compact ? "" : " lugares"}
       </span>
     );
   }
 
-  return <span className="gafa-availability-pill">{calendarCopy[lang].available}</span>;
+  if (isSoldOut(meeting)) {
+    return <span className="gafa-availability-pill gafa-availability-pill--sold-out">Llena</span>;
+  }
+
+  return <span className="gafa-availability-pill">Disponible</span>;
 }
 
 function applyLocalMeetingFilters<T extends Meeting>(

@@ -50,37 +50,6 @@ describe("Comprar desde la cuenta abre el fancy", () => {
   });
 });
 
-describe("foco del checkout", () => {
-  afterEach(() => {
-    sdk?.unmountAll();
-    sdk = null;
-    document.body.innerHTML = "";
-  });
-
-  it("Escape cierra el modal y devuelve el foco al botón que lo abrió", async () => {
-    const trigger = document.createElement("button");
-    trigger.type = "button";
-    trigger.dataset.gfCart = "";
-    trigger.textContent = "Tu carrito";
-    document.body.append(trigger);
-    boot().enablePurchaseButtons();
-
-    fireEvent.click(trigger);
-    const close = await waitFor(() => {
-      const button = document.querySelector<HTMLButtonElement>(".gafa-checkout__close");
-      expect(button).toBe(document.activeElement);
-      expect(button?.getAttribute("aria-label")).toBe("Cerrar");
-      return button!;
-    });
-    fireEvent.keyDown(close, { key: "Escape" });
-
-    await waitFor(() => {
-      expect(document.querySelector(".gafa-checkout-overlay")).toBeNull();
-      expect(document.activeElement).toBe(trigger);
-    });
-  });
-});
-
 describe("calendario waitlist", () => {
   afterEach(() => {
     sdk?.unmountAll();

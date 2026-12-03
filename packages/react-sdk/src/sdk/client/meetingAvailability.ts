@@ -1,6 +1,6 @@
 import type { Meeting } from "./types";
 
-export function spotsLeft(meeting: Meeting): number | undefined {
+function spotsLeft(meeting: Meeting): number | undefined {
   const value: unknown = meeting.available;
   if (typeof value === "number") return value;
   if (typeof value === "string" && value.trim() !== "") {

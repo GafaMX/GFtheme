@@ -1,5 +1,5 @@
 import { findIneligibleLines, isEligibilityRejection } from "../cart/eligibility";
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type {
   CartLineType,
@@ -105,31 +105,6 @@ import {
 import { runSplitEnrollmentCheckout } from "../cart/enrollmentCheckout";
 import { chargeEnrollmentWithSavedCard, enrollmentLineItems } from "../payments/enrollmentCharge";
 import { CloseIcon } from "./sdkIcons";
-import { bookedCopy, parseSdkLang } from "./bookedMeeting";
-
-const checkoutControlsCopy = {
-  es: {
-    quantity: (name: string) => `Cantidad de ${name}`,
-    decrease: "Quitar uno",
-    increase: "Agregar uno",
-    remove: (name: string) => `Eliminar ${name}`,
-    removeClass: "Quitar clase",
-  },
-  en: {
-    quantity: (name: string) => `Quantity of ${name}`,
-    decrease: "Remove one",
-    increase: "Add one",
-    remove: (name: string) => `Remove ${name}`,
-    removeClass: "Remove class",
-  },
-  fr: {
-    quantity: (name: string) => `Quantité de ${name}`,
-    decrease: "Retirer une unité",
-    increase: "Ajouter une unité",
-    remove: (name: string) => `Supprimer ${name}`,
-    removeClass: "Retirer le cours",
-  },
-};
 
 /**
  * PayPal cierra la ventana tanto al pagar como al cancelar. Si soltamos el CTA
@@ -221,8 +196,6 @@ export type CheckoutModalProps = {
   mockPay?: boolean;
   /** Segundo cobro de matrícula (tests / preview). */
   chargeEnrollmentFee?: () => Promise<GafaPaySuccess>;
-  /** Trigger to focus again after closing. Defaults to the focused element. */
-  opener?: HTMLElement;
   onClose: () => void;
   onCompleted?: (result: { purchaseId?: number | null; reservationId?: number }) => void;
 };
@@ -311,7 +284,6 @@ export function CheckoutModal({
   language,
   mockPay: mockPayProp,
   chargeEnrollmentFee,
-  opener,
   onClose,
   onCompleted,
 }: CheckoutModalProps) {
@@ -325,11 +297,6 @@ export function CheckoutModal({
   );
   const feeLabel = enrollmentLabel(enrollmentConfig, language);
   const feeCopy = enrollmentCopy(enrollmentConfig, language);
-  const lang = parseSdkLang(language);
-  const controls = checkoutControlsCopy[lang];
-  const closeLabel = bookedCopy[lang].close;
-  const sheetRef = useRef<HTMLDivElement>(null);
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
   const mockPay = readMockPay(mockPayProp);
   const lines = useCartStore((s) => s.lines);
   const reservation = useCartStore((s) => s.reservation);
@@ -2003,33 +1970,6 @@ export function CheckoutModal({
 
   const blockDismiss = chargeHold && step !== "thanks";
 
-  useLayoutEffect(() => {
-    const sheet = sheetRef.current;
-    if (!sheet) return;
-    const previous = opener ?? document.activeElement;
-    (closeButtonRef.current ?? sheet).focus({ preventScroll: true });
-
-    return () => {
-      const active = document.activeElement;
-      if (previous instanceof HTMLElement && previous.isConnected && (active === document.body || sheet.contains(active))) {
-        previous.focus({ preventScroll: true });
-      }
-    };
-  }, [opener]);
-
-  useEffect(() => {
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || termsPromptOpen) return;
-      const active = document.activeElement;
-      if (active !== document.body && !sheetRef.current?.contains(active)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (!blockDismiss) onClose();
-    };
-    window.addEventListener("keydown", handleEscape, true);
-    return () => window.removeEventListener("keydown", handleEscape, true);
-  }, [blockDismiss, onClose, termsPromptOpen]);
-
   function requestClose() {
     if (blockDismiss) return;
     onClose();
@@ -2049,9 +1989,9 @@ export function CheckoutModal({
       }}
     >
       <ToastHost />
-      <div className="gafa-checkout" ref={sheetRef} tabIndex={-1} data-step={purchaseNotice ? "blocked" : step}>
+      <div className="gafa-checkout" data-step={purchaseNotice ? "blocked" : step}>
         {blockDismiss ? null : (
-          <button className="gafa-checkout__close" ref={closeButtonRef} type="button" aria-label={closeLabel} onClick={requestClose}>
+          <button className="gafa-checkout__close" type="button" aria-label="Cerrar" onClick={requestClose}>
             <CloseIcon />
           </button>
         )}
@@ -2063,7 +2003,7 @@ export function CheckoutModal({
               <p>{purchaseNotice.message}</p>
             </div>
             <button className="gafa-sdk-button gafa-checkout__cta" type="button" onClick={requestClose}>
-              {closeLabel}
+              Cerrar
             </button>
           </div>
         ) : step !== "thanks" ? (
@@ -2076,7 +2016,7 @@ export function CheckoutModal({
                     {reservation.serviceName ?? reservation.meetingName} ·{" "}
                     {formatMeetingWhen(reservation.startsAt, reservation.timezone)}
                   </span>
-                  {blockDismiss ? null : <RemoveClassButton label={controls.removeClass} onClick={dropPendingClass} />}
+                  {blockDismiss ? null : <RemoveClassButton onClick={dropPendingClass} />}
                 </div>
               ) : null}
 
@@ -2405,7 +2345,7 @@ export function CheckoutModal({
                       {reservationSeatCaption(reservation)}
                     </small>
                   </div>
-                  {blockDismiss ? null : <RemoveClassButton label={controls.removeClass} onClick={dropPendingClass} />}
+                  {blockDismiss ? null : <RemoveClassButton onClick={dropPendingClass} />}
                 </div>
               ) : null}
 
@@ -2444,11 +2384,11 @@ export function CheckoutModal({
                       </div>
                       <div className="gafa-checkout__line-actions">
                         {lockedLine ? (
-                          <span className="gafa-checkout__stepper" aria-label={controls.quantity(line.name)}>
+                          <span className="gafa-checkout__stepper" aria-label={`Cantidad de ${line.name}`}>
                             <span>1</span>
                           </span>
                         ) : (
-                          <LineQty line={line} controls={controls} onSetAmount={setAmount} />
+                          <LineQty line={line} onSetAmount={setAmount} />
                         )}
                         <strong className="gafa-checkout__line-price">
                           {formatMoney(line.price * line.amount, currency.prefix, "")}
@@ -2461,7 +2401,7 @@ export function CheckoutModal({
                         <button
                           className="gafa-checkout__line-remove"
                           type="button"
-                          aria-label={controls.remove(line.name)}
+                          aria-label={`Eliminar ${line.name}`}
                           onClick={() => removeItem(line.key)}
                         >
                           <CloseIcon size={11} strokeWidth={1.5} />
@@ -2773,20 +2713,18 @@ function PaySkeleton({ withMethods = false, label }: { withMethods?: boolean; la
 
 function LineQty({
   line,
-  controls,
   onSetAmount,
 }: {
   line: CartLine;
-  controls: (typeof checkoutControlsCopy)[keyof typeof checkoutControlsCopy];
   onSetAmount: (key: string, amount: number) => void;
 }) {
   const cap = purchaseAmountCap(line);
   const atCap = cap != null && line.amount >= cap;
   const locked = cap === 1;
   return (
-    <div className="gafa-checkout__stepper" aria-label={controls.quantity(line.name)}>
+    <div className="gafa-checkout__stepper" aria-label={`Cantidad de ${line.name}`}>
       {locked ? null : (
-        <button type="button" aria-label={controls.decrease} onClick={() => onSetAmount(line.key, line.amount - 1)}>
+        <button type="button" aria-label="Quitar uno" onClick={() => onSetAmount(line.key, line.amount - 1)}>
           −
         </button>
       )}
@@ -2794,7 +2732,7 @@ function LineQty({
       {locked ? null : (
         <button
           type="button"
-          aria-label={controls.increase}
+          aria-label="Agregar uno"
           disabled={atCap}
           onClick={() => onSetAmount(line.key, line.amount + 1)}
         >
@@ -3581,12 +3519,12 @@ function CrossSellOffer({
   );
 }
 
-function RemoveClassButton({ label, onClick }: { label: string; onClick: () => void }) {
+function RemoveClassButton({ onClick }: { onClick: () => void }) {
   return (
     <button
       className="gafa-checkout__line-remove"
       type="button"
-      aria-label={label}
+      aria-label="Quitar clase"
       onClick={onClick}
     >
       <CloseIcon size={11} strokeWidth={1.5} />
