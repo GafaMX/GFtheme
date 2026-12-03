@@ -1691,7 +1691,6 @@ export function CheckoutModal({
       stopPopupWatchRef.current = null;
       await finishHostedPurchase({ purchaseId, reservationId: done.reservationId, total: pending.total });
     } catch (err) {
-      if (err instanceof HostedCheckoutClosedError && !withCredit) return;
       if (hostedInFlightRef.current) {
         const purchaseId = hostedPendingRef.current?.purchaseId;
         showRegistrationIssue(new CheckoutRegistrationIssue(
@@ -1719,10 +1718,8 @@ export function CheckoutModal({
       stripePollLockRef.current = false;
       if (!pending) {
         setPaying(false);
-        if (chargedRef.current && !paymentBlockedRef.current) {
-          showRegistrationIssue(new CheckoutRegistrationIssue(purchaseSupportReference(), true));
-        } else if (!paymentBlockedRef.current) {
-          reportPayError("No pudimos iniciar el pago. Intenta de nuevo.");
+        if (!paymentBlockedRef.current) {
+          showRegistrationIssue(new CheckoutRegistrationIssue(purchaseSupportReference(), chargedRef.current));
         }
       }
       return;
@@ -1810,6 +1807,7 @@ export function CheckoutModal({
         paypalHoldTimerRef.current = 0;
         if (hostedSettledRef.current || chargedRef.current) return;
         releaseHostedWait();
+        showRegistrationIssue(new CheckoutRegistrationIssue(purchaseSupportReference(), false));
       }, PAYPAL_CLOSE_HOLD_MS);
       return;
     }

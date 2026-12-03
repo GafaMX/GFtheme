@@ -806,7 +806,7 @@ describe("CheckoutModal Recurrente", () => {
     expect(lastProps?.termsAndConditions).toBe(true);
   });
 
-  it("si se cierra la ventana de pago, el botón vuelve a quedar usable", async () => {
+  it("si se cierra la ventana de pago sin confirmación, dirige al historial", async () => {
     const popup = { closed: false };
     const originalOpen = window.open;
     window.open = () => popup as Window;
@@ -832,10 +832,10 @@ describe("CheckoutModal Recurrente", () => {
 
     popup.closed = true;
 
-    await waitFor(() => {
-      const buttons = screen.getAllByRole("button", { name: /pagar/i });
-      expect(buttons.some((button) => !(button as HTMLButtonElement).disabled)).toBe(true);
-    });
+    expect(await screen.findByRole("button", { name: "Ver historial de compras" })).toBeTruthy();
+    expect(client.initialPurchase).toHaveBeenCalledOnce();
+    expect(client.reservatePurchase).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /pagar/i })).toBeNull();
     expect(screen.queryByText(/esperando el pago/i)).toBeNull();
     expect(screen.queryByText(/gracias por tu compra/i)).toBeNull();
 
@@ -1000,7 +1000,7 @@ describe("CheckoutModal PayPal CTA", () => {
     window.open = originalOpen;
   });
 
-  it("si GafaPay no contesta, el hold suelta Pagar sin otro cargo", async () => {
+  it("si GafaPay no contesta, el hold de PayPal termina con un enlace al historial", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const popup = { closed: false };
     const originalOpen = window.open;
@@ -1021,10 +1021,8 @@ describe("CheckoutModal PayPal CTA", () => {
       expect(screen.getByRole("button", { name: /esperando paypal/i })).toBeTruthy();
 
       await vi.advanceTimersByTimeAsync(PAYPAL_CLOSE_HOLD_MS);
-      await waitFor(() => {
-        const button = screen.getByRole("button", { name: /pagar \$/i }) as HTMLButtonElement;
-        expect(button.disabled).toBe(false);
-      });
+      expect(await screen.findByRole("button", { name: "Ver historial de compras" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /pagar \$/i })).toBeNull();
       expect(screen.queryByText(/gracias por tu compra/i)).toBeNull();
     } finally {
       window.open = originalOpen;
