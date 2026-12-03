@@ -1,4 +1,4 @@
-import React, { type ReactNode } from "react";
+import React, { useLayoutEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { parseSdkConfig, type GafaSdkConfigInput, type GafaSdkConfig } from "./config";
@@ -10,6 +10,7 @@ import { createCaptchaProvider } from "./captcha/CaptchaProvider";
 import { startCartGuard } from "./cart/cartGuard";
 import { subscribeToAuthChanges, configureTokenStorage } from "./client/tokenStorage";
 import { ThemeProvider } from "./theme/theme";
+import { mountBrowserBanner } from "./browser/BrowserBanner";
 import { AuthWidget, type AuthWidgetProps } from "./widgets/AuthWidget";
 import { CalendarWidget, type CalendarWidgetProps } from "./widgets/CalendarWidget";
 import { CatalogWidget, type CatalogWidgetProps } from "./widgets/CatalogWidget";
@@ -43,6 +44,7 @@ import {
   markExplicitRoot,
   markSdkRoot,
   nodeContainsMount,
+  SDK_RENDERED_ATTR,
   type SdkMountOptions,
 } from "./lifecycle";
 import "./theme/theme.css";
@@ -227,6 +229,14 @@ function silenceLegacyFancy() {
   });
 }
 
+function WidgetRenderSignal({ element }: { element: Element }) {
+  useLayoutEffect(() => {
+    element.setAttribute(SDK_RENDERED_ATTR, "1");
+    return () => element.removeAttribute(SDK_RENDERED_ATTR);
+  }, [element]);
+  return null;
+}
+
 export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions = {}): GafaSdk {
   const config = parseSdkConfig(input);
   const events = createEventBus();
@@ -258,6 +268,8 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
   const mounts = new Set<MountedWidget>();
   const mountsByElement = new WeakMap<Element, MountedWidget>();
   const conciergeHosts = new Set<HTMLElement>();
+  const storageScope = `${config.companyId}:${config.publicClientId ?? "x"}`;
+  let removeBrowserBanner: (() => void) | undefined;
   prefetchCheckoutCatalog(queryClient, client);
   const unsubCartWarm = useCartStore.subscribe(() => {
     prefetchCheckoutCatalog(queryClient, client);
@@ -282,6 +294,10 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
           }
           mounts.delete(mounted);
           mountsByElement.delete(element);
+          if (mounts.size === 0) {
+            removeBrowserBanner?.();
+            removeBrowserBanner = undefined;
+          }
           if (element instanceof HTMLElement) clearSdkRoot(element);
         }
       };
@@ -292,9 +308,10 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
             <ImagesProvider images={config.images} apiBaseUrl={config.apiBaseUrl}>
               <ThemeProvider
                 theme={config.theme}
-                storageScope={`${config.companyId}:${config.publicClientId ?? "x"}`}
+                storageScope={storageScope}
               >
                 {node}
+                <WidgetRenderSignal element={element} />
               </ThemeProvider>
             </ImagesProvider>
           </QueryClientProvider>
@@ -304,6 +321,9 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
       mounts.add(mounted);
       mountsByElement.set(element, mounted);
       if (element instanceof HTMLElement) markSdkRoot(element);
+      if (mounts.size === 1) {
+        removeBrowserBanner = mountBrowserBanner(config, storageScope, element);
+      }
       return mounted;
     } catch (error) {
       try {

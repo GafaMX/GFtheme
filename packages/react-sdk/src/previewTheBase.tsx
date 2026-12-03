@@ -1,3 +1,4 @@
+import { safeStorage } from "./sdk/storage/safeStorage";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "./sdk/theme/theme";
@@ -143,20 +144,12 @@ function previewFlag(name: string): boolean {
 }
 
 function readPreviewApiSecret(): string {
-  try {
-    return sessionStorage.getItem(API_SECRET_SESSION_KEY) ?? "";
-  } catch {
-    return "";
-  }
+  return safeStorage.getItem("session", API_SECRET_SESSION_KEY) ?? "";
 }
 
 function writePreviewApiSecret(value: string) {
-  try {
-    if (value) sessionStorage.setItem(API_SECRET_SESSION_KEY, value);
-    else sessionStorage.removeItem(API_SECRET_SESSION_KEY);
-  } catch {
-    /* private mode */
-  }
+  if (value) safeStorage.setItem("session", API_SECRET_SESSION_KEY, value);
+  else safeStorage.removeItem("session", API_SECRET_SESSION_KEY);
 }
 
 function ensurePreviewOptions() {

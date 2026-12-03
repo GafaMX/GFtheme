@@ -1,3 +1,4 @@
+import { safeStorage } from "../storage/safeStorage";
 import React, { createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore } from "react";
 import {
   buildThumbnailUrl,
@@ -49,25 +50,21 @@ type TransformSupport = "unknown" | "ok" | "unsupported";
 
 const SESSION_KEY = "gafa-sdk-image-transforms";
 
-let support: TransformSupport = readStoredSupport();
+let support: TransformSupport | undefined;
 const listeners = new Set<() => void>();
 
-function readStoredSupport(): TransformSupport {
-  if (typeof sessionStorage === "undefined") return "unknown";
-  const stored = sessionStorage.getItem(SESSION_KEY);
-  return stored === "ok" || stored === "unsupported" ? stored : "unknown";
+function getSupport(): TransformSupport {
+  if (!support) {
+    const stored = safeStorage.getItem("session", SESSION_KEY);
+    support = stored === "ok" || stored === "unsupported" ? stored : "unknown";
+  }
+  return support;
 }
 
 function setSupport(next: TransformSupport) {
-  if (support === next) return;
+  if (getSupport() === next) return;
   support = next;
-  if (typeof sessionStorage !== "undefined") {
-    try {
-      sessionStorage.setItem(SESSION_KEY, next);
-    } catch {
-      // Modo privado sin storage: el estado igual vive en memoria.
-    }
-  }
+  safeStorage.setItem("session", SESSION_KEY, next);
   listeners.forEach((listener) => listener());
 }
 
@@ -81,7 +78,7 @@ function subscribe(listener: () => void) {
 export function useTransformSupport(): TransformSupport {
   return useSyncExternalStore(
     subscribe,
-    () => support,
+    getSupport,
     () => "unknown" as const,
   );
 }
@@ -89,7 +86,7 @@ export function useTransformSupport(): TransformSupport {
 /** Solo para tests: vuelve el detector a cero. */
 export function resetTransformSupport() {
   support = "unknown";
-  if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(SESSION_KEY);
+  safeStorage.removeItem("session", SESSION_KEY);
   listeners.forEach((listener) => listener());
 }
 
@@ -175,7 +172,7 @@ export function RemoteImage({
 
   const handleError = useCallback(
     (event: React.SyntheticEvent<HTMLImageElement>) => {
-      if (thumbnailUrl && support !== "ok") {
+      if (thumbnailUrl && getSupport() !== "ok") {
         // La zona no tiene Transformations: se apaga para toda la sesion y esta
         // misma imagen se vuelve a pintar con su respaldo.
         setSupport("unsupported");

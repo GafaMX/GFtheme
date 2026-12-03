@@ -45,9 +45,10 @@ Query de prueba (no uses en producción): `?buq-env=` y `?hub-url=`. Nada más.
 | `ANALYTICS` | `analyticsEnabled` | no | sí | `false` apaga heartbeats. |
 | `CAPTCHA_PUBLIC_KEY` | `captchaPublicKey` | no | sí | Default: par compartido de Buq. Sola (sin secret en la página) se ignora. |
 | `CAPTCHA_SECRET_KEY` | `captchaSecretKey` | no | **prohibido** | Default compartido. gafa.fit la pide desde el browser. Hay que mandar las **dos** para pisar el default. |
-| `TOKENMOVIL` | `tokenMovil` | no | sí | SSO app. |
+| `TOKENMOVIL` | `tokenMovil` | no | sí | Campo de registro (`tokenmovil` en la API). |
+| `disableOpenInBrowserBanner` | `disableOpenInBrowserBanner` | no | no | Pon `true` en el JSON del HTML o agrega `data-buq-disable-open-in-browser-banner` al script para un embed exclusivo de la app. Si la app comparte la página pública del estudio, inyecta `window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true` en el WebView. |
 | `IMAGES` | `images` | no | sí | `{ "provider": "cloudflare" \| "none" }`. |
-| `language` | `language` | no | sí | `es` / `en`. Hoy **no cambia copy**. No lo prometas. |
+| `language` | `language` | no | sí | `es` / `en` / `fr`. Se usa, entre otros textos, en el aviso para abrir en el navegador. |
 | `CROSS_SELL` | `crossSell` | no | sí | Ofertas en el footer de “Tu pedido” (pago) y en thank you. Títulos libres + hasta 3 IDs de gafa.fit. |
 | `MEMBERSHIP_ENROLLMENT` | `membershipEnrollment` | no | sí | Fee de alta en la **primera** compra de membresía. Default **off**. El texto lo pone `label` (default **Inscripción**). The Base Pozuelo (compañía **204**) debe usar `"label": "Matrícula"`. Combo **3491**, membresías 1272/1271/1204. Inventario: [`v2-sdk-inventory.md`](v2-sdk-inventory.md). Receta: [`v2-pozuelo-inscripcion.md`](v2-pozuelo-inscripcion.md). |
 

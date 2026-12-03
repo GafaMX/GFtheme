@@ -30,6 +30,16 @@ Sitios que siguen en v1 (`main.min.js`) no cargan esta URL y no se enteran del p
 6. **No hagas Stop + Run** “por si acaso”. El secreto ya apunta a `cdn-live`; no hace falta tocar Replit.
 7. **No crees `cdn-live-2`, `cdn-live-3`, etc.** jsDelivr cachea ramas (hasta 12 h en el edge, 7 días en el browser). Rotar el nombre obliga a editar **todos** los sitios. El loader + bundle stampado existe precisamente para no hacer eso. La rama `cdn-live-2` que quedó de un apuro se puede ignorar.
 
+## Navegadores dentro de apps
+
+Si el navegador bloquea el almacenamiento web, el SDK V2 usa la memoria de la página para que el calendario pueda cargar. Al recargar se pierden la sesión y las preferencias que solo se guardaron en memoria.
+
+El aviso «Abrir en tu navegador» solo aparece en páginas con widgets del SDK. Si falla la prueba de almacenamiento, aparece de inmediato. Con almacenamiento disponible, el loader solo lo muestra en Instagram, Facebook o Messenger si pasan unos nueve segundos sin que se renderice un widget. En Android el enlace a Chrome conserva la URL completa y en iPhone o iPad el aviso indica cómo abrir Safari.
+
+El aviso queda por encima de `.aw-tabs`, `[data-buq-dock]` y la navegación inferior fija. Para otros menús, marca el contenedor con `data-gafa-bottom-dock`. El cierre se guarda por 24 horas en la cookie propia `buq_aviso_navegador`, en la memoria de la página y en el almacenamiento de sesión cuando está disponible.
+
+El equipo de buq-app y de apps de estudios debe inyectar `window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true` junto con el SSO, idealmente en un UserScript al inicio del documento. Si la app comparte la página pública del estudio, usa esa inyección para que las visitas desde Instagram sigan viendo el aviso. Para un embed exclusivo de la app también se puede usar `"disableOpenInBrowserBanner": true` en el JSON de opciones del HTML o `data-buq-disable-open-in-browser-banner` en el script del embed.
+
 ## Regla permanente: `v2/main` y `cdn-live` salen juntas
 
 **SIEMPRE.** Un cambio que llega a `v2/main` también avanza `cdn-live`. Un hotfix que se publica a `cdn-live` también aterriza en `v2/main`. No se deja una rama adelante de la otra.
