@@ -1,11 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CatalogItem, GafaClient, InitialPurchasePayload, UserPurchase } from "../client/types";
+import type { CatalogItem, GafaClient, InitialPurchasePayload } from "../client/types";
 import type { GafaPaySuccess } from "../payments/gafaPay";
 import { CheckoutModal } from "../widgets/CheckoutModal";
 import { useCartStore, type CartLine } from "./cartStore";
-import { reservateRetryWait } from "./reservateRetry";
 import { THE_BASE_ENROLLMENT_LABEL, enrollmentCopy } from "./membershipEnrollment";
 import { clearToasts } from "../toast/toastStore";
 import { resetToastHostForTests } from "../toast/ToastHost";
@@ -193,7 +192,6 @@ function renderEnrollment(
 
 describe("CheckoutModal matrícula", () => {
   beforeEach(() => {
-    reservateRetryWait.wait = async () => undefined;
     useCartStore.setState({ lines: [silverLine], reservation: null });
   });
 
@@ -362,87 +360,67 @@ describe("CheckoutModal matrícula", () => {
     fireEvent.click(pay);
   }
 
-  it.each(["error", "ambiguous"])("no vuelve a registrar la membresía con crédito si la consulta del historial da %s", async (outcome) => {
-    const membership: UserPurchase = {
-      id: 81, name: "Silver", itemId: 1271, total: 75, status: "paid", createdAt: new Date().toISOString(),
-    };
-    const history = vi.fn<() => Promise<UserPurchase[]>>()
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([]);
-    if (outcome === "error") history.mockRejectedValueOnce(new Error("History unavailable"));
-    else history.mockResolvedValueOnce([membership, { ...membership, id: 82 }]);
+  it("bloquea la compra si expira el registro de membresía con crédito", async () => {
     const reservatePurchase = vi.fn(async (_payload: InitialPurchasePayload) => ({ purchaseId: 81 }))
       .mockRejectedValueOnce(new Error("Registration timeout"));
     const chargeEnrollmentFee = vi.fn(async () => ({ message: "enrollment payment" }));
     const captureException = vi.fn();
     vi.stubGlobal("Sentry", { captureException });
-    renderEnrollment(clientWithCredit(40, {
-      listUserPurchases: async (_slug, options) => options?.requireComplete ? history() : [],
-      reservatePurchase,
-    }), { chargeEnrollmentFee });
+    renderEnrollment(clientWithCredit(40, { reservatePurchase }), { chargeEnrollmentFee });
     await payWithCredit();
 
-    const retry = await screen.findByRole<HTMLButtonElement>("button", { name: "Registrar compra" });
-    expect(screen.getByText(/el cargo a tu tarjeta se realizó/i)).toBeTruthy();
-    const reference = reservatePurchase.mock.calls[0][0].requestReference;
-    expect(reservatePurchase.mock.calls[0][0].usedStoreCredit).toBe(10);
-    expect(reference).toMatch(/-membership$/);
+    const history = await screen.findByRole("button", { name: "Ver historial de compras" });
+    expect(screen.getByText("No vuelvas a pagar.")).toBeTruthy();
+    expect(screen.getByText(/revisa tu historial de compras/i)).toBeTruthy();
     expect(captureException).toHaveBeenCalledWith(
       expect.objectContaining({ name: "GafaCheckoutChargedNotRegistered" }),
-      { extra: { reference, stage: "membership", brandSlug: "the-base", locationSlug: "pozuelo" } },
+      { extra: { reference: expect.stringMatching(/-membership$/), stage: "membership", brandSlug: "the-base", locationSlug: "pozuelo" } },
     );
-    fireEvent.click(retry);
-    expect(await screen.findByText("No pudimos confirmar tu compra. Revisa tu historial de compras o contacta al estudio antes de intentarlo de nuevo.")).toBeTruthy();
-    expect(screen.getByText(`Referencia de compra: ${reference!.slice(0, 8)}…${reference!.slice(-4)}`)).toBeTruthy();
-    expect(retry.disabled).toBe(true);
-    expect(history).toHaveBeenCalledTimes(3);
+    expect(reservatePurchase.mock.calls[0][0].usedStoreCredit).toBe(10);
     expect(reservatePurchase).toHaveBeenCalledOnce();
     expect(chargeEnrollmentFee).not.toHaveBeenCalled();
+    fireEvent.click(history);
+    expect((await screen.findByRole("button", { name: "Compras" })).getAttribute("aria-current")).toBe("page");
+    expect(reservatePurchase).toHaveBeenCalledOnce();
   });
 
-  it.each(["absent", "matched"])("consulta la matrícula en el historial (%s) sin repetir el cobro ni el registro de membresía", async (outcome) => {
-    const membership: UserPurchase = {
-      id: 81, name: "Silver", itemId: 1271, total: 85, status: "paid", createdAt: new Date().toISOString(),
-    };
-    const enrolled: UserPurchase = { ...membership, id: 82, name: "Matrícula", itemId: 3491, total: 20 };
-    const history = vi.fn<() => Promise<UserPurchase[]>>()
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([membership])
-      .mockResolvedValueOnce(outcome === "matched" ? [membership, enrolled] : [membership]);
-    const reservatePurchase = vi.fn(async (payload: InitialPurchasePayload) => ({
-      purchaseId: payload.lines[0].id === 1271 ? 81 : 82,
-    })).mockResolvedValueOnce({ purchaseId: 81 }).mockRejectedValueOnce(new Error("Registration timeout"));
+  it("si falla el registro de matrícula, no repite ninguno de los cobros ni registros", async () => {
+    const reservatePurchase = vi.fn(async (_payload: InitialPurchasePayload) => ({ purchaseId: 81 }))
+      .mockResolvedValueOnce({ purchaseId: 81 }).mockRejectedValueOnce(new Error("Registration timeout"));
     const chargeEnrollmentFee = vi.fn(async () => ({ message: "enrollment payment" }));
     vi.stubGlobal("Sentry", undefined);
     const report = vi.fn();
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     window.addEventListener("gafa:checkout-charged-not-registered", report, { once: true });
     try {
-      renderEnrollment(clientWithCredit(10, {
-        listUserPurchases: async (_slug, options) => options?.requireComplete ? history() : [],
-        reservatePurchase,
-      }), { chargeEnrollmentFee });
+      renderEnrollment(clientWithCredit(10, { reservatePurchase }), { chargeEnrollmentFee });
       await payWithCredit();
-      const retry = await screen.findByRole("button", { name: "Registrar compra" });
-      const original = reservatePurchase.mock.calls[1][0];
+      await screen.findByRole("button", { name: "Ver historial de compras" });
       const detail = {
-        reference: original.requestReference, brandSlug: "the-base", locationSlug: "pozuelo", stage: "enrollment",
+        reference: expect.stringMatching(/-enrollment$/), brandSlug: "the-base", locationSlug: "pozuelo", stage: "enrollment",
       };
-      expect(original.usedStoreCredit).toBe(10);
-      expect(screen.getByText(`Referencia de compra: ${detail.reference!.slice(0, 8)}…${detail.reference!.slice(-4)}`)).toBeTruthy();
+      expect(reservatePurchase.mock.calls[1][0]).toMatchObject({ usedStoreCredit: 10, paymentData: "enrollment payment" });
       expect(report).toHaveBeenCalledWith(expect.objectContaining({ detail }));
       expect(consoleError).toHaveBeenCalledWith("[gafa-sdk] Checkout charged but not registered", detail);
-
-      fireEvent.click(retry);
-      await screen.findByText(/gracias por tu compra/i);
-      expect(history).toHaveBeenCalledTimes(3);
       expect(chargeEnrollmentFee).toHaveBeenCalledOnce();
-      expect(reservatePurchase).toHaveBeenCalledTimes(outcome === "matched" ? 2 : 3);
-      if (outcome === "absent") expect(reservatePurchase.mock.calls[2][0]).toEqual(original);
+      expect(reservatePurchase).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole("button", { name: "Registrar compra" })).toBeNull();
     } finally {
       window.removeEventListener("gafa:checkout-charged-not-registered", report);
       consoleError.mockRestore();
     }
+  });
+
+  it("no envía el mismo token de GafaPay para membresía y matrícula", async () => {
+    const reservatePurchase = vi.fn(async (_payload: InitialPurchasePayload) => ({ purchaseId: 81 }));
+    const chargeEnrollmentFee = vi.fn(async () => ({ message: { kind: "membership", mock: true } }));
+    renderEnrollment(clientWithCredit(10, { reservatePurchase }), { chargeEnrollmentFee });
+    await payWithCredit();
+
+    await screen.findByRole("button", { name: "Ver historial de compras" });
+    expect(chargeEnrollmentFee).toHaveBeenCalledOnce();
+    expect(reservatePurchase).toHaveBeenCalledOnce();
+    expect(reservatePurchase.mock.calls[0][0].paymentData).toEqual({ mock: true, kind: "membership" });
   });
 
   it("Socio Fundador no agrega matrícula", async () => {

@@ -10,25 +10,21 @@ afterEach(() => {
 });
 
 it.each([
-  ["es", "No vuelvas a pagar.", "Copiar", "Registrar compra"],
-  ["en", "Do not pay again.", "Copy", "Register purchase"],
-  ["fr", "Ne payez pas une deuxième fois.", "Copier", "Enregistrer l’achat"],
-])("mantiene el aviso en %s y copia la referencia completa", async (locale, warning, copyLabel, registerLabel) => {
+  ["es", "No vuelvas a pagar.", "Copiar", "Ver historial de compras"],
+  ["en", "Do not pay again.", "Copy", "View purchase history"],
+  ["fr", "Ne payez pas une deuxième fois.", "Copier", "Voir l’historique d’achats"],
+])("mantiene el aviso en %s y copia la referencia completa", async (locale, warning, copyLabel, historyLabel) => {
   vi.useFakeTimers();
   const writeText = vi.fn(async (_reference: string) => undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   const reference = "2b346e42-f878-4b57-beaf-bc90dff33125";
   const copy = storeCreditCopy(locale);
-  const onRegister = vi.fn();
+  const onViewPurchases = vi.fn();
   render(<CheckoutRegistrationNotice
     reference={reference}
     charged
-    historyUnverified={false}
     copy={copy}
-    action={copy.registerPurchase}
-    context={copy.registerCreditContext}
-    busy={false}
-    onRegister={onRegister}
+    onViewPurchases={onViewPurchases}
   />);
 
   act(() => vi.advanceTimersByTime(15_000));
@@ -39,7 +35,6 @@ it.each([
   await act(async () => fireEvent.click(screen.getByRole("button", { name: copyLabel })));
   expect(writeText).toHaveBeenCalledWith(reference);
   expect(screen.getByRole("status").textContent).toBe(copy.copiedReference);
-  const register = screen.getByRole("button", { name: registerLabel, description: copy.registerCreditContext });
-  fireEvent.click(register);
-  expect(onRegister).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: historyLabel }));
+  expect(onViewPurchases).toHaveBeenCalledOnce();
 });

@@ -299,9 +299,10 @@ describe("CheckoutModal Convertir en GiftCard", () => {
     ).toBe(true);
   });
 
-  it("combina crédito y GiftCard y reutiliza el mismo registro al reintentar", async () => {
-    const reservatePurchase = vi.fn(async (_payload: InitialPurchasePayload) => ({ purchaseId: 88 }))
-      .mockRejectedValueOnce(new Error("Timeout"));
+  it("combina crédito y GiftCard en un solo POST aunque haya doble clic o un timeout", async () => {
+    let failRegistration!: (error: Error) => void;
+    const registration = new Promise<{ purchaseId: number }>((_resolve, reject) => { failRegistration = reject; });
+    const reservatePurchase = vi.fn((_payload: InitialPurchasePayload) => registration);
     const previewPurchase = vi.fn(async (_payload: InitialPurchasePayload) => undefined);
     renderPay(mockClient({
       getCheckoutConfig: async () => ({ ...checkoutConfig(), canRedeemStoreCredit: true, storeCreditBalance: 50 }),
@@ -325,24 +326,22 @@ describe("CheckoutModal Convertir en GiftCard", () => {
       fireEvent.click(pay);
       fireEvent.click(pay);
     });
-    const retry = await screen.findByRole("button", { name: "Registrar compra" });
+    await waitFor(() => expect(reservatePurchase).toHaveBeenCalledOnce());
+    expect(pay.disabled).toBe(true);
     expect(confirm).toHaveBeenCalledOnce();
-    expect(reservatePurchase).toHaveBeenCalledOnce();
     expect(previewPurchase.mock.calls.filter(([payload]) => payload.usedStoreCredit)).toHaveLength(1);
     expect(reservatePurchase.mock.calls[0][0]).toMatchObject({
       giftCode: "K7M2P9QX",
       usedStoreCredit: 50,
       paymentData: { stripeToken: "tok_visa" },
-      requestReference: expect.any(String),
     });
 
-    act(() => {
-      fireEvent.click(retry);
-      fireEvent.click(retry);
-    });
-    await screen.findByText(/gracias por tu compra/i);
+    await act(async () => failRegistration(new Error("Timeout")));
+    expect(screen.getByRole("button", { name: "Ver historial de compras" })).toBeTruthy();
+    expect(screen.getByText("No vuelvas a pagar.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Registrar compra" })).toBeNull();
+    await act(async () => lastProps?.onGafaPaySuccessAction({ message: { stripeToken: "tok_visa" } }));
     expect(confirm).toHaveBeenCalledOnce();
-    expect(reservatePurchase).toHaveBeenCalledTimes(2);
-    expect(reservatePurchase.mock.calls[1][0]).toEqual(reservatePurchase.mock.calls[0][0]);
+    expect(reservatePurchase).toHaveBeenCalledOnce();
   });
 });

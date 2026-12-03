@@ -1,8 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CartLine } from "./cartStore";
 import { ENROLLMENT_CHARGE_FAILED_MESSAGE, parseMembershipEnrollment } from "./membershipEnrollment";
-import { ENROLLMENT_CHARGE_ATTEMPTS, runSplitEnrollmentCheckout, type EnrollmentReservatePayload } from "./enrollmentCheckout";
-import { reservateRetryWait } from "./reservateRetry";
+import { runSplitEnrollmentCheckout, type EnrollmentReservatePayload } from "./enrollmentCheckout";
 
 const config = parseMembershipEnrollment({
   comboId: 3491,
@@ -34,10 +33,6 @@ const fee: CartLine = {
 };
 
 describe("runSplitEnrollmentCheckout", () => {
-  beforeEach(() => {
-    reservateRetryWait.wait = async () => undefined;
-  });
-
   it("registra la membresía con suscripción y la matrícula como cobro único", async () => {
     const reservate = vi.fn(async () => ({ purchaseId: 1 }));
     const chargeEnrollment = vi.fn(async () => ({ message: { token: "enroll" } }));
@@ -48,7 +43,6 @@ describe("runSplitEnrollmentCheckout", () => {
       reservate,
       chargeEnrollment,
       discountCode: "Familia10",
-      wait: async () => undefined,
     });
     expect(result.enrollmentOk).toBe(true);
     expect(reservate).toHaveBeenCalledTimes(2);
@@ -87,41 +81,36 @@ describe("runSplitEnrollmentCheckout", () => {
     expect(chargeEnrollment).not.toHaveBeenCalled();
   });
 
-  it("reintenta el registro de la membresía si solo la matrícula usa crédito", async () => {
+  it("no repite la membresía tras un timeout aunque solo la matrícula use crédito", async () => {
     const reservate = vi.fn(async (_payload: EnrollmentReservatePayload) => 0)
       .mockRejectedValueOnce(new Error("Timeout"));
     const chargeEnrollment = vi.fn(async () => ({ message: { token: "enroll" } }));
-    const result = await runSplitEnrollmentCheckout({
+    await expect(runSplitEnrollmentCheckout({
       config,
       lines: [silver, fee],
       membershipPayment: { message: { token: "mem" } },
       enrollmentStoreCredit: fee.price,
       reservate,
       chargeEnrollment,
-    });
+    })).rejects.toThrow("Timeout");
 
-    expect(result.enrollmentOk).toBe(true);
-    expect(reservate.mock.calls).toHaveLength(3);
-    expect(reservate.mock.calls[0][0]).toEqual(reservate.mock.calls[1][0]);
-    expect(reservate.mock.calls[1][0]).toMatchObject({ lines: [silver], paymentData: { token: "mem" } });
-    expect(reservate.mock.calls[1][0].usedStoreCredit).toBeUndefined();
-    expect(reservate.mock.calls[2][0]).toMatchObject({ lines: [fee], usedStoreCredit: fee.price });
+    expect(reservate).toHaveBeenCalledOnce();
+    expect(reservate.mock.calls[0][0]).toMatchObject({ lines: [silver], paymentData: { token: "mem" } });
+    expect(reservate.mock.calls[0][0].usedStoreCredit).toBeUndefined();
     expect(chargeEnrollment).not.toHaveBeenCalled();
   });
 
-  it("si el segundo cobro falla, reintenta y avisa en español", async () => {
-    const reservate = vi.fn(async (payload: { lines: CartLine[] }) => {
-      if (payload.lines[0]?.role === "enrollment") throw new Error("card declined");
-      return { purchaseId: 1 };
+  it("si se rechaza la matrícula, avisa sin repetir el cobro", async () => {
+    const reservate = vi.fn(async () => ({ purchaseId: 1 }));
+    const chargeEnrollment = vi.fn(async () => {
+      throw new Error("card declined");
     });
-    const chargeEnrollment = vi.fn(async () => ({ message: { token: "enroll" } }));
     const result = await runSplitEnrollmentCheckout({
       config,
       lines: [silver, fee],
       membershipPayment: { message: { token: "mem" }, subscriptionId: "sub_1", recurringPayment: true },
       reservate,
       chargeEnrollment,
-      wait: async () => undefined,
       logContext: {
         companyId: 204,
         userId: 4412,
@@ -133,7 +122,7 @@ describe("runSplitEnrollmentCheckout", () => {
     });
     expect(result.membershipOk).toBe(true);
     expect(result.enrollmentOk).toBe(false);
-    expect(chargeEnrollment).toHaveBeenCalledTimes(ENROLLMENT_CHARGE_ATTEMPTS);
+    expect(chargeEnrollment).toHaveBeenCalledOnce();
     expect(result.warning).toBe(ENROLLMENT_CHARGE_FAILED_MESSAGE);
     expect(result.log).toMatch(/Inscripción no cobrada/);
     expect(result.notice?.customerEmail).toBe("gabriel@buq.mx");
@@ -142,21 +131,17 @@ describe("runSplitEnrollmentCheckout", () => {
     expect(result.notice?.error).toMatch(/card declined/);
   });
 
-  it("si falla el cargo de matrícula, reintenta el cobro", async () => {
+  it("no repite un cobro de matrícula tras un timeout", async () => {
     const reservate = vi.fn(async () => ({ purchaseId: 1 }));
-    const chargeEnrollment = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("timeout"))
-      .mockResolvedValueOnce({ message: { token: "enroll" } });
-    const result = await runSplitEnrollmentCheckout({
+    const chargeEnrollment = vi.fn(async () => { throw new Error("timeout"); });
+    await expect(runSplitEnrollmentCheckout({
       config,
       lines: [silver, fee],
-      membershipPayment: { message: { token: "mem" }, recurringPayment: true },
+      membershipPayment: { message: { token: "mem" } },
       reservate,
       chargeEnrollment,
-      wait: async () => undefined,
-    });
-    expect(result.enrollmentOk).toBe(true);
-    expect(chargeEnrollment).toHaveBeenCalledTimes(2);
+    })).rejects.toThrow("timeout");
+    expect(chargeEnrollment).toHaveBeenCalledOnce();
+    expect(reservate).toHaveBeenCalledOnce();
   });
 });

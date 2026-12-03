@@ -5,7 +5,6 @@ import type { CheckoutConfig, GafaClient, Meeting } from "../client/types";
 import type { GafaPayIsland, GafaPayWidgetProps } from "../payments/gafaPay";
 import { CheckoutModal, PAYPAL_CLOSE_HOLD_MS } from "../widgets/CheckoutModal";
 import { useCartStore, type CartLine } from "./cartStore";
-import { reservateRetryWait } from "./reservateRetry";
 import { clearToasts } from "../toast/toastStore";
 import { resetToastHostForTests } from "../toast/ToastHost";
 
@@ -145,7 +144,6 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
   beforeEach(() => {
     lastProps = undefined;
     useCartStore.setState({ lines: [cartLine], reservation: null });
-    reservateRetryWait.wait = async () => undefined;
     mocks.loadGafaPay.mockResolvedValue({
       React: { createElement: () => null },
       ReactDOM: { render: () => undefined, unmountComponentAtNode: () => true },
@@ -173,7 +171,6 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
     resetToastHostForTests();
     useCartStore.setState({ lines: [], reservation: null });
     delete window._handleStripePayment;
-    reservateRetryWait.wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     vi.clearAllMocks();
   });
 
@@ -694,7 +691,7 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
     expect(screen.getByRole("button", { name: "Cerrar", exact: true })).toBeTruthy();
   });
 
-  it("si el poll falla, pide registrar y permite cerrar el overlay", async () => {
+  it("si el poll falla, muestra el historial y permite cerrar el overlay", async () => {
     const onClose = vi.fn();
     const pollInitialPurchaseStatus = vi.fn(async () => {
       throw new Error("Server Error");
@@ -718,7 +715,7 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
     expect(notice.textContent).toContain("El cargo a tu tarjeta se realizó");
     expect(stripe).toHaveBeenCalledTimes(1);
     expect(pollInitialPurchaseStatus).toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: /revisar pago|registrar compra/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ver historial de compras" })).toBeTruthy();
     expect(document.querySelector("[data-charge-hold='true']")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Cerrar", exact: true }));
     expect(onClose).toHaveBeenCalledTimes(1);

@@ -1,19 +1,14 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 import type { storeCreditCopy } from "../cart/storeCredit";
 
 export function CheckoutRegistrationNotice({
-  reference, charged, historyUnverified, copy, action, context, busy, onRegister,
+  reference, charged, copy, onViewPurchases,
 }: {
   reference: string;
   charged: boolean;
-  historyUnverified: boolean;
   copy: ReturnType<typeof storeCreditCopy>;
-  action: string;
-  context?: string;
-  busy: boolean;
-  onRegister: () => void;
+  onViewPurchases: () => void;
 }) {
-  const contextId = useId();
   const [copyStatus, setCopyStatus] = useState<"copied" | "failed">();
   const shortReference = reference.length > 18 ? `${reference.slice(0, 8)}…${reference.slice(-4)}` : reference;
 
@@ -35,7 +30,7 @@ export function CheckoutRegistrationNotice({
             <p>{copy.chargedNotRegistered}</p>
           </>
         ) : null}
-        {!charged || historyUnverified ? <p>{copy.purchaseUnconfirmed}</p> : null}
+        <p>{copy.purchaseUnconfirmed}</p>
         <p className="gafa-checkout-registration__reference">
           {copy.purchaseReference(copyStatus === "failed" ? reference : shortReference)}
         </p>
@@ -44,15 +39,8 @@ export function CheckoutRegistrationNotice({
         {copy.copyReference}
       </button>
       {copyStatus ? <p role="status">{copyStatus === "copied" ? copy.copiedReference : copy.copyReferenceFailed}</p> : null}
-      {context ? <p id={contextId}>{context}</p> : null}
-      <button
-        type="button"
-        className="gafa-sdk-button"
-        aria-describedby={context ? contextId : undefined}
-        disabled={busy || historyUnverified}
-        onClick={onRegister}
-      >
-        {busy ? copy.registeringPurchase : action}
+      <button type="button" className="gafa-sdk-button" onClick={onViewPurchases}>
+        {copy.viewPurchases}
       </button>
     </div>
   );

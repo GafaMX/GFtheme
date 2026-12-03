@@ -470,6 +470,25 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
     expect(mocks.mountGafaPayWidget).not.toHaveBeenCalled();
   });
 
+  it("un timeout al confirmar un pedido cubierto con crédito no vuelve a llamar /reservate", async () => {
+    useCartStore.setState({ lines: [paidLine] });
+    const reservatePurchase = vi.fn(async () => { throw new Error("Network timeout"); });
+    const client = mockClient({
+      getCheckoutConfig: async () => checkoutConfig({ canRedeemStoreCredit: true, storeCreditBalance: 275 }),
+      reservatePurchase,
+    });
+    renderCheckout(client);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Usar mi crédito en tienda" }));
+    const confirm = screen.getByRole<HTMLButtonElement>("button", { name: "Confirmar pedido" });
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    fireEvent.click(confirm);
+    expect(await screen.findByText(/revisa tu historial de compras/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ver historial de compras" })).toBeTruthy();
+    expect(screen.queryByText("No vuelvas a pagar.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Confirmar pedido" })).toBeNull();
+    expect(reservatePurchase).toHaveBeenCalledOnce();
+  });
+
   it("valida el crédito y cobra el resto exacto con GafaPay legado antes de registrar", async () => {
     useCartStore.setState({ lines: [{ ...paidLine, amount: 3 }] });
     const client = mockClient({

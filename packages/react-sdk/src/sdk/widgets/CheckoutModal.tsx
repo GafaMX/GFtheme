@@ -1,6 +1,6 @@
 import { findIneligibleLines, isEligibilityRejection } from "../cart/eligibility";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   CartLineType,
   CatalogItem,
@@ -8,7 +8,6 @@ import type {
   DiscountCodeResult,
   GafaClient,
   InitialPurchasePayload,
-  InitialPurchaseResult,
   Meeting,
 } from "../client/types";
 import {
@@ -54,7 +53,7 @@ import {
   resolveCrossSellItems,
 } from "../cart/crossSell";
 import { installStripeCardTheme } from "../payments/stripeCardStyle";
-import { humanizeCheckoutError } from "../payments/checkoutErrorMessage";
+import { humanizeCheckoutError, isUncertainPaymentError } from "../payments/checkoutErrorMessage";
 import { showToast } from "../toast/toastStore";
 import { ToastHost } from "../toast/ToastHost";
 import { useGafaThemeOptional } from "../theme/theme";
@@ -85,10 +84,8 @@ import {
   storeCreditNumberFormat,
 } from "../cart/storeCredit";
 import {
-  checkCreditPurchaseHistory,
-  CreditRegistrationIssue,
+  CheckoutRegistrationIssue,
   reportChargedNotRegistered,
-  type CreditPurchaseAttempt,
 } from "../cart/storeCreditPurchase";
 import {
   checkoutTokenFromHostedData,
@@ -96,7 +93,6 @@ import {
   pollRecurrenteUntilDone,
   watchNextPopup,
 } from "../cart/recurrenteCheckout";
-import { retryReservate } from "../cart/reservateRetry";
 import {
   cartHasMembership,
   paymentMethodsForCart,
@@ -124,6 +120,8 @@ import { chargeEnrollmentWithSavedCard, enrollmentLineItems } from "../payments/
 import { CloseIcon } from "./sdkIcons";
 import { CheckoutStoreCredit } from "./CheckoutStoreCredit";
 import { CheckoutRegistrationNotice } from "./CheckoutRegistrationNotice";
+import { AccountModal } from "./AccountModal";
+import { toFormBody } from "../client/formBody";
 
 /**
  * PayPal cierra la ventana tanto al pagar como al cancelar. Si soltamos el CTA
@@ -278,7 +276,7 @@ function purchaseRuleMessage(err: unknown): string {
  * el catalogo trae SOLO los paquetes/membresias que esa clase acepta
  * (combosSelection/membershipSelection del create-form-template).
  */
-function purchaseRequestReference(): string {
+function purchaseSupportReference(): string {
   return globalThis.crypto?.randomUUID?.() ?? `purchase-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
@@ -306,6 +304,7 @@ export function CheckoutModal({
   onClose,
   onCompleted,
 }: CheckoutModalProps) {
+  const queryClient = useQueryClient();
   const showMembershipOptions = readShowMembershipOptions(undefined, showMembershipOptionsProp);
   const crossSell = useMemo(() => parseCrossSell(crossSellProp), [crossSellProp]);
   const enrollmentConfig = useMemo(
@@ -376,6 +375,7 @@ export function CheckoutModal({
   // no cobra; si solo faltan los términos, el botón sí responde.
   const [paymentReady, setPaymentReady] = useState(false);
   const [paying, setPayingState] = useState(false);
+  const [creatingHosted, setCreatingHosted] = useState(false);
   const payingRef = useRef(false);
   const setPaying = useCallback((value: boolean) => {
     payingRef.current = value;
@@ -385,15 +385,16 @@ export function CheckoutModal({
   const [saveCard, setSaveCard] = useState(true);
   const [autoRenew, setAutoRenew] = useState(true);
   const [membershipOptsOpen, setMembershipOptsOpen] = useState(false);
-  /** Stripe ya cobró; el botón deja de hablar con GafaPay y solo registra en Buq. */
-  const [registerOnly, setRegisterOnly] = useState(false);
   /** Bloquea el cierre mientras se registra el cargo; un error libera el modal. */
   const [chargeHold, setChargeHold] = useState(false);
   const chargedRef = useRef(false);
   const chargeStartedRef = useRef<number | null>(null);
   const priorPurchasesRef = useRef<Set<number> | null>(null);
-  const [registrationIssue, setRegistrationIssue] = useState<Pick<CreditRegistrationIssue, "reference" | "charged" | "historyUnverified"> | null>(null);
-  const creditRetryBlockedRef = useRef(false);
+  const [registrationIssue, setRegistrationIssue] = useState<CheckoutRegistrationIssue | null>(null);
+  const [showPurchaseHistory, setShowPurchaseHistory] = useState(false);
+  const paymentBlockedRef = useRef(false);
+  const registrationStartedRef = useRef(false);
+  const submittedPaymentTokens = useRef(new Set<string>());
 
   function warnCheckout(message: string, notice?: EnrollmentChargeFailedNotice) {
     console.warn(`[gafa-sdk] ${message}`);
@@ -419,9 +420,8 @@ export function CheckoutModal({
       return false;
     }
   }
-  const pendingRegisterRef = useRef<(() => Promise<void>) | null>(null);
-  const hostedCreditRequestRef = useRef<{ token: string; attempt: CreditPurchaseAttempt } | null>(null);
-  const hostedCreditLockRef = useRef(false);
+  const hostedCreditSubmittedRef = useRef(false);
+  const hostedInFlightRef = useRef(false);
   const hostedPendingRef = useRef<{
     checkoutToken: string;
     purchaseId: number;
@@ -884,7 +884,7 @@ export function CheckoutModal({
 
   const waitingOnTerms = hasTerms && !termsAccepted;
   const waitingOnGift = convertGift && giftStatus !== "ok";
-  const creditLocked = paying || registerOnly;
+  const creditLocked = paying || Boolean(registrationIssue);
   const creditPaymentKeyRef = useRef(creditPaymentKey);
   creditPaymentKeyRef.current = creditPaymentKey;
   useEffect(() => {
@@ -904,12 +904,13 @@ export function CheckoutModal({
     !(usedStoreCredit > 0 && discountStatus === "checking") &&
     !creditTotalDiffers &&
     !paying &&
+    !creatingHosted &&
     (isFreeTotal || mockPay || (Boolean(selectedMethod) && paymentReady));
   const purchaseAlreadyClear = purchaseClearKey.current === purchaseKey && purchaseKey.length > 0;
   const holdPayForm =
     !mockPay &&
     step === "pay" &&
-    !registerOnly &&
+    !registrationIssue &&
     !purchaseNotice &&
     Boolean(client.previewPurchase) &&
     relevantLines.length > 0 &&
@@ -1075,13 +1076,12 @@ export function CheckoutModal({
 
   function handleThanksAdd(item: CatalogItem, brandForItem?: string) {
     const reservationId = thanks?.reservationId;
-    pendingRegisterRef.current = null;
-    hostedCreditRequestRef.current = null;
-    creditRetryBlockedRef.current = false;
+    registrationStartedRef.current = false;
+    hostedCreditSubmittedRef.current = false;
+    paymentBlockedRef.current = false;
     setRegistrationIssue(null);
     hostedSettledRef.current = false;
     chargedRef.current = false;
-    setRegisterOnly(false);
     setChargeHold(false);
     handleAdd(item, brandForItem);
     if (reservationId) setLinkedReservationId(reservationId);
@@ -1258,86 +1258,25 @@ export function CheckoutModal({
     chargeStartedRef.current = Date.now();
   }
 
-  function createCreditPurchaseAttempt(): CreditPurchaseAttempt {
-    return {
-      reference: purchaseRequestReference(),
-      priorPurchases: priorPurchasesRef.current,
-      startedAt: chargeStartedRef.current,
-      stages: new Map(),
-    };
-  }
-
-  function showRegistrationIssue(issue: NonNullable<typeof registrationIssue>) {
-    creditRetryBlockedRef.current = issue.historyUnverified;
+  function showRegistrationIssue(issue: CheckoutRegistrationIssue) {
+    paymentBlockedRef.current = true;
     setRegistrationIssue(issue);
     setCartOpen(false);
-    setRegisterOnly(true);
     setChargeHold(false);
   }
 
-  async function registerCreditPurchase({
-    attempt, stage, lines, total, usesCredit, charged, submit,
-  }: {
-    attempt: CreditPurchaseAttempt;
-    stage: "order" | "membership" | "enrollment" | "hosted";
-    lines: CartLine[];
-    total: number;
-    usesCredit: boolean;
-    charged: boolean;
-    submit: (reference: string) => Promise<InitialPurchaseResult>;
-  }): Promise<InitialPurchaseResult> {
-    const registration = attempt.stages.get(stage) ?? {};
-    attempt.stages.set(stage, registration);
-    if (registration.result) return registration.result;
-    const reference = stage === "order" || stage === "hosted" ? attempt.reference : `${attempt.reference}-${stage}`;
-
-    const checkHistory = async () => {
-      try {
-        const history = await client.listUserPurchases(brandSlug!, { requireComplete: true });
-        const check = checkCreditPurchaseHistory(history, attempt, lines, total);
-        if (check.status === "matched") {
-          registration.result = { purchaseId: check.purchase.id, total: Number(check.purchase.total) };
-        }
-        return check.status;
-      } catch {
-        return "unverified";
-      }
-    };
-
-    if (usesCredit && registration.submitted) {
-      const history = await checkHistory();
-      if (registration.result) return registration.result;
-      if (history !== "absent") throw new CreditRegistrationIssue(reference, charged, true);
-    }
-    registration.submitted = true;
-    try {
-      registration.result = await submit(reference);
-      return registration.result;
-    } catch (error) {
-      if (!usesCredit) throw error;
-      const history = await checkHistory();
-      if (registration.result) return registration.result;
-      if (charged && !registration.reported) {
-        registration.reported = true;
-        reportChargedNotRegistered({ reference, brandSlug: brandSlug!, locationSlug: locationSlug!, stage });
-      }
-      throw new CreditRegistrationIssue(reference, charged, history !== "absent");
-    }
-  }
-
-  /** Segunda mitad del pago: con payment_data ya tokenizado por GafaPay. */
+  /** Segunda mitad del pago: un solo POST por token y por parte de la compra. */
   async function completePurchase(
     paymentData: unknown,
     recurring = false,
     subscriptionId: string | number | null = null,
-    retry = false,
-    creditAttempt = usedStoreCredit > 0 ? createCreditPurchaseAttempt() : undefined,
-    registrationReference = creditAttempt?.reference ?? (chargedRef.current ? purchaseRequestReference() : undefined),
   ) {
+    if (registrationStartedRef.current || paymentBlockedRef.current) return;
+    registrationStartedRef.current = true;
     setPaying(true);
-    if (!retry && (chargedRef.current || creditAttempt)) {
-      pendingRegisterRef.current = () => completePurchase(paymentData, recurring, subscriptionId, true, creditAttempt, registrationReference);
-    }
+    const reference = purchaseSupportReference();
+    let enrollmentCharging = false;
+    let enrollmentCharged = false;
     const profile = profileQuery.data;
     const reservationSnapshot = reservation;
     const linesSnapshot = relevantLines;
@@ -1373,44 +1312,65 @@ export function CheckoutModal({
         meetingId: reservation?.meetingId,
         reservationId: linkedReservationId,
       });
-      const reservateSubset = (
+      const reservateSubset = async (
+        stage: "order" | "membership" | "enrollment",
         subset: CartLine[],
         extras: {
           paymentData: unknown;
           subscriptionId: string | number | null;
           discountCode: string | null;
           usedStoreCredit: number;
-          requestReference?: string;
           subscribe: boolean;
           setPayment: boolean;
         },
-      ) =>
-        client.reservatePurchase!({
-          brandSlug,
-          locationSlug,
-          userId: config?.userProfileId ?? profile.id,
-          ...association,
-          lines: subset.map((line) => ({
-            id: line.id,
-            type: line.type,
-            amount: line.amount,
-            name: line.name,
-            price: line.price,
-            companiesId: config?.companiesId,
-            raw: rawFor(line),
-          })),
-          paymentTypeId,
-          paymentData: extras.paymentData,
-          subscriptionId: extras.subscriptionId,
-          csrfToken: config?.csrfToken ?? null,
-          discountCode: extras.discountCode,
-          usedStoreCredit: extras.usedStoreCredit || undefined,
-          ...(extras.requestReference ? { requestReference: extras.requestReference } : {}),
-          giftCode: resolvedGiftCode(),
-          subscribe: extras.subscribe,
-          setPayment: extras.setPayment,
-          ...seats,
-        });
+      ) => {
+        const stageReference = stage === "order" ? reference : `${reference}-${stage}`;
+        const charged = stage === "enrollment" ? enrollmentCharged : chargedRef.current;
+        // Keep the token only for this checkout's lifetime. Never send it twice.
+        const data = extras.paymentData;
+        const fields = data && typeof data === "object" ? data as Record<string, unknown> : {};
+        const form = toFormBody({ payment_data: data });
+        form.sort();
+        const token = [fields.stripeToken, fields.token, fields.id].find(
+          (value): value is string => typeof value === "string" && value.length > 0,
+        ) ?? (typeof data === "string" ? data : form.toString());
+        if (token && submittedPaymentTokens.current.has(token)) {
+          throw new CheckoutRegistrationIssue(stageReference, charged);
+        }
+        if (token) submittedPaymentTokens.current.add(token);
+        try {
+          return await client.reservatePurchase!({
+            brandSlug,
+            locationSlug,
+            userId: config?.userProfileId ?? profile.id,
+            ...association,
+            lines: subset.map((line) => ({
+              id: line.id,
+              type: line.type,
+              amount: line.amount,
+              name: line.name,
+              price: line.price,
+              companiesId: config?.companiesId,
+              raw: rawFor(line),
+            })),
+            paymentTypeId,
+            paymentData: extras.paymentData,
+            subscriptionId: extras.subscriptionId,
+            csrfToken: config?.csrfToken ?? null,
+            discountCode: extras.discountCode,
+            usedStoreCredit: extras.usedStoreCredit || undefined,
+            giftCode: resolvedGiftCode(),
+            subscribe: extras.subscribe,
+            setPayment: extras.setPayment,
+            ...seats,
+          });
+        } catch {
+          if (charged && usedStoreCredit > 0) {
+            reportChargedNotRegistered({ reference: stageReference, brandSlug, locationSlug, stage });
+          }
+          throw new CheckoutRegistrationIssue(stageReference, charged);
+        }
+      };
 
       if (splitEnrollment && enrollmentConfig) {
         const membershipId = linesSnapshot.find((line) => line.type === "membership")?.id;
@@ -1423,7 +1383,7 @@ export function CheckoutModal({
             subscriptionId,
             recurringPayment: recurring,
           },
-          discountCode: (!retry || usedStoreCredit > 0) && discountStatus === "ok" ? discountCode.trim() : null,
+          discountCode: discountStatus === "ok" ? discountCode.trim() : null,
           membershipStoreCredit: creditForCharge,
           enrollmentStoreCredit: enrollmentCredit,
           saveCard,
@@ -1437,29 +1397,19 @@ export function CheckoutModal({
             membershipName: linesSnapshot.find((line) => line.type === "membership")?.name,
           },
           reservate: async (payload) => {
-            const isEnrollment = payload.lines[0] === enrollmentLine;
-            const stage = isEnrollment ? "enrollment" : "membership";
-            const submit = (reference = registrationReference) => reservateSubset(payload.lines, {
+            const stage = payload.lines[0] === enrollmentLine ? "enrollment" : "membership";
+            const purchase = await reservateSubset(stage, payload.lines, {
               paymentData: payload.paymentData,
               subscriptionId: payload.subscriptionId,
               discountCode: payload.discountCode,
               usedStoreCredit: payload.usedStoreCredit ?? 0,
-              requestReference: reference,
               subscribe: payload.subscribe,
               setPayment: payload.setPayment,
             });
-            const purchase = creditAttempt
-              ? await registerCreditPurchase({
-                  attempt: creditAttempt, stage, lines: payload.lines, submit,
-                  total: isEnrollment ? roundMoney(enrollmentTotal - enrollmentCredit) : membershipExpectedTotal,
-                  usesCredit: Boolean(payload.usedStoreCredit),
-                  charged: isEnrollment ? Boolean(creditAttempt.enrollmentPayment) : chargedRef.current,
-                })
-              : await submit();
             return purchase.total;
           },
           chargeEnrollment: async () => {
-            if (creditAttempt?.enrollmentPayment) return creditAttempt.enrollmentPayment;
+            enrollmentCharging = true;
             setEnrollmentPhase("charging");
             const charge = async (): Promise<GafaPaySuccess> => {
               if (chargeEnrollmentFee) return chargeEnrollmentFee();
@@ -1495,7 +1445,8 @@ export function CheckoutModal({
               });
             };
             const payment = await charge();
-            if (creditAttempt) creditAttempt.enrollmentPayment = payment;
+            enrollmentCharged = true;
+            enrollmentCharging = false;
             return payment;
           },
         });
@@ -1530,31 +1481,14 @@ export function CheckoutModal({
         return;
       }
 
-      // Fancy v1 (Stripe): GafaPay cobra → BuySystemStep POSTea a `/reservate`.
-      // Eso dispara paymentByCard / paymentByToken. `initial-purchase` es Recurrente
-      // y en producción cae en unpaidPurchase (TypeError $subscribe null).
-      // 3 intentos: un 500 no debe dejar Pendiente si el back se recupera.
-      // Total $0 (descuento 100% / precio 0): no hay cobro; /reservate sin payment_data.
-      const register = (attempt: number, reference = registrationReference) =>
-        reservateSubset(linesSnapshot, {
-          paymentData: isFreeTotal ? undefined : paymentData,
-          subscriptionId,
-          discountCode: attempt === 0 && (!retry || usedStoreCredit > 0) && discountStatus === "ok"
-            ? discountCode.trim()
-            : null,
-          usedStoreCredit,
-          requestReference: reference,
-          subscribe: membershipPurchase ? autoRenew : recurring,
-          setPayment: membershipPurchase ? saveCard : recurring,
-        });
-      // Sin idempotencia del backend, repetir /reservate podría debitar el saldo otra vez.
-      const purchase = creditAttempt
-        ? await registerCreditPurchase({
-            attempt: creditAttempt, stage: "order", lines: linesSnapshot, total: expectedTotal,
-            usesCredit: true, charged: chargedRef.current,
-            submit: (reference) => register(0, reference),
-          })
-        : await retryReservate(register);
+      const purchase = await reservateSubset("order", linesSnapshot, {
+        paymentData: isFreeTotal ? undefined : paymentData,
+        subscriptionId,
+        discountCode: discountStatus === "ok" ? discountCode.trim() : null,
+        usedStoreCredit,
+        subscribe: membershipPurchase ? autoRenew : recurring,
+        setPayment: membershipPurchase ? saveCard : recurring,
+      });
 
       const purchaseId = purchase.purchaseId;
       const reservationId = purchase.reservationId;
@@ -1577,16 +1511,14 @@ export function CheckoutModal({
       onCompleted?.({ purchaseId, reservationId });
     } catch (err) {
       setEnrollmentPhase("idle");
-      if (err instanceof CreditRegistrationIssue) {
+      if (err instanceof CheckoutRegistrationIssue) {
         showRegistrationIssue(err);
-        return;
-      }
-      if (!creditAttempt && await recoverRecentPurchase()) return;
-      if (chargedRef.current && registrationReference) {
-        const reference = creditAttempt && splitEnrollment ? `${registrationReference}-membership` : registrationReference;
-        showRegistrationIssue({ reference, charged: true, historyUnverified: false });
+      } else if (enrollmentCharging) {
+        showRegistrationIssue(new CheckoutRegistrationIssue(`${reference}-enrollment`, enrollmentCharged));
+      } else if (chargedRef.current) {
+        showRegistrationIssue(new CheckoutRegistrationIssue(reference, true));
       } else {
-        if (creditAttempt) setRegisterOnly(true);
+        registrationStartedRef.current = false;
         reportPayError(err instanceof Error ? err.message : "No pudimos completar el pago.");
       }
     } finally {
@@ -1621,6 +1553,7 @@ export function CheckoutModal({
   }
 
   function handleGafaPaySuccess(result: GafaPaySuccess) {
+    if (paymentBlockedRef.current || registrationStartedRef.current) return;
     // Stripe Checkout Session: gafa.fit NO pasa a BuySystemStep aquí.
     // La compra la cierra el poll de initial-purchase-status.
     if (hostedStripe) {
@@ -1630,7 +1563,10 @@ export function CheckoutModal({
       void pollHostedStripe();
       return;
     }
-    if (pendingRegisterRef.current) return;
+    if (hostedCreditSubmittedRef.current) {
+      chargedRef.current = true;
+      return;
+    }
     // Paridad con el fancy v1: `ht.payment_data = e.message` y luego
     // BuySystemStep POSTea a `/reservate` (paymentByCard / paymentByToken).
     hostedSettledRef.current = true;
@@ -1658,7 +1594,6 @@ export function CheckoutModal({
     total?: number;
   }) {
     hostedPendingRef.current = null;
-    setRegisterOnly(false);
     setRegistrationIssue(null);
     const paidTotal = usedStoreCredit > 0 && result.total !== undefined ? roundMoney(result.total) : total;
     if (usedStoreCredit > 0 && paidTotal !== total) reportCreditTotalChange(paidTotal);
@@ -1679,7 +1614,7 @@ export function CheckoutModal({
   }
 
   async function handleHostedCheckout(data: unknown) {
-    if (creditRetryBlockedRef.current) return;
+    if (paymentBlockedRef.current || hostedInFlightRef.current) return;
     if (selectedMethod?.slug === "stripe" && !hostedStripe) return;
     const profile = profileQuery.data;
     if (!profile || !selectedMethod || !brandSlug || !locationSlug) {
@@ -1694,18 +1629,8 @@ export function CheckoutModal({
       return;
     }
 
-    const withCredit = creditForCharge > 0;
-    if (withCredit) {
-      if (hostedCreditLockRef.current || hostedSettledRef.current) return;
-      if (hostedPendingRef.current?.payload.checkoutToken === checkoutToken) return;
-      if (hostedCreditRequestRef.current?.token !== checkoutToken) {
-        if (hostedCreditRequestRef.current) return;
-        hostedCreditRequestRef.current = { token: checkoutToken, attempt: createCreditPurchaseAttempt() };
-      }
-      hostedCreditLockRef.current = true;
-      pendingRegisterRef.current = () => handleHostedCheckout(data);
-    }
-    const creditAttempt = withCredit ? hostedCreditRequestRef.current?.attempt : undefined;
+    const withCredit = usedStoreCredit > 0;
+    if (withCredit && (hostedCreditSubmittedRef.current || hostedSettledRef.current)) return;
     const hostedLines = providerLines.length ? providerLines : relevantLines;
     const payload: InitialPurchasePayload = {
       brandSlug,
@@ -1739,17 +1664,10 @@ export function CheckoutModal({
       if (!client.initialPurchase || !client.pollInitialPurchaseStatus) {
         throw new Error("Esta marca no tiene configurado el pago con tarjeta.");
       }
-      const pending = creditAttempt
-        ? await registerCreditPurchase({
-            attempt: creditAttempt, stage: "hosted", lines: hostedLines, total: membershipExpectedTotal,
-            usesCredit: true, charged: chargedRef.current,
-            submit: async (requestReference) => {
-              const result = await client.initialPurchase!({ ...payload, requestReference });
-              if (result.purchaseId == null) throw new Error("No se pudo crear la compra pendiente.");
-              return result;
-            },
-          })
-        : await client.initialPurchase(payload);
+      hostedInFlightRef.current = true;
+      if (isStripe) setCreatingHosted(true);
+      if (withCredit) hostedCreditSubmittedRef.current = true;
+      const pending = await client.initialPurchase(payload);
       const purchaseId = pending.purchaseId;
       const token = pending.checkoutToken?.trim() || checkoutToken;
       if (purchaseId == null) {
@@ -1773,30 +1691,27 @@ export function CheckoutModal({
       stopPopupWatchRef.current = null;
       await finishHostedPurchase({ purchaseId, reservationId: done.reservationId, total: pending.total });
     } catch (err) {
-      if (err instanceof CreditRegistrationIssue) {
-        showRegistrationIssue(err);
-        return;
+      if (err instanceof HostedCheckoutClosedError && !withCredit) return;
+      if (hostedInFlightRef.current) {
+        const purchaseId = hostedPendingRef.current?.purchaseId;
+        showRegistrationIssue(new CheckoutRegistrationIssue(
+          purchaseId == null ? purchaseSupportReference() : String(purchaseId), chargedRef.current,
+        ));
+      } else {
+        reportPayError(err instanceof Error ? err.message : "No pudimos confirmar el pago.");
       }
-      if (err instanceof HostedCheckoutClosedError) {
-        setPaying(false);
-        return;
-      }
-      const detail = err instanceof Error ? err.message : "No pudimos confirmar el pago.";
-      if (hostedPendingRef.current?.purchaseId) {
-        setRegisterOnly(true);
-      }
-      reportPayError(detail);
     } finally {
-      if (withCredit) hostedCreditLockRef.current = false;
-      if (!isStripe) setPaying(false);
+      hostedInFlightRef.current = false;
+      if (isStripe) setCreatingHosted(false);
+      else setPaying(false);
     }
   }
 
   async function pollHostedStripe() {
-    if (!hostedStripe || stripePollLockRef.current) return;
+    if (!hostedStripe || stripePollLockRef.current || paymentBlockedRef.current) return;
     stripePollLockRef.current = true;
     const deadline = Date.now() + 20_000;
-    while (!hostedPendingRef.current && Date.now() < deadline) {
+    while (!hostedPendingRef.current && !paymentBlockedRef.current && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     const pending = hostedPendingRef.current;
@@ -1804,7 +1719,11 @@ export function CheckoutModal({
       stripePollLockRef.current = false;
       if (!pending) {
         setPaying(false);
-        reportPayError("No pudimos iniciar el pago. Intenta de nuevo.");
+        if (chargedRef.current && !paymentBlockedRef.current) {
+          showRegistrationIssue(new CheckoutRegistrationIssue(purchaseSupportReference(), true));
+        } else if (!paymentBlockedRef.current) {
+          reportPayError("No pudimos iniciar el pago. Intenta de nuevo.");
+        }
       }
       return;
     }
@@ -1835,12 +1754,7 @@ export function CheckoutModal({
         return;
       }
       if (await recoverRecentPurchase()) return;
-      if (chargedRef.current) {
-        showRegistrationIssue({ reference: String(pending.purchaseId), charged: true, historyUnverified: false });
-      } else {
-        if (hostedPendingRef.current?.purchaseId) setRegisterOnly(true);
-        reportPayError(err instanceof Error ? err.message : "No pudimos confirmar el pago.");
-      }
+      showRegistrationIssue(new CheckoutRegistrationIssue(String(pending.purchaseId), chargedRef.current));
     } finally {
       setPaying(false);
     }
@@ -2017,9 +1931,9 @@ export function CheckoutModal({
   }
 
   // Al entrar a pagar (membresía que sigue en el catálogo, o carrito ya armado)
-  // las reglas corren antes de pintar la tarjeta. registerOnly ya cobró.
+  // las reglas corren antes de pintar la tarjeta. omitimos el preflight si el pago ya quedó incierto.
   useEffect(() => {
-    if (purchaseNotice || step !== "pay" || registerOnly) return;
+    if (purchaseNotice || step !== "pay" || registrationIssue) return;
     if (mockPay) {
       purchaseClearKey.current = purchaseKey;
       setPurchaseChecking(false);
@@ -2063,7 +1977,7 @@ export function CheckoutModal({
     mockPay,
     purchaseNotice,
     step,
-    registerOnly,
+    registrationIssue,
     isSignedIn,
     profileQuery.data,
     brandSlug,
@@ -2075,42 +1989,7 @@ export function CheckoutModal({
   ]);
 
   async function proceedToPay() {
-    if (payingRef.current || creditRetryBlockedRef.current) return;
-    if (registerOnly && hostedPendingRef.current?.purchaseId) {
-      setPaying(true);
-      const pending = hostedPendingRef.current;
-      hostedAbortRef.current?.abort();
-      const abort = new AbortController();
-      hostedAbortRef.current = abort;
-      try {
-        const status = await pollRecurrenteUntilDone({
-          client,
-          brandSlug: pending.payload.brandSlug,
-          locationSlug: pending.payload.locationSlug,
-          checkoutToken: pending.checkoutToken,
-          pendingPurchaseId: pending.purchaseId,
-          signal: abort.signal,
-        });
-        hostedSettledRef.current = true;
-        await finishHostedPurchase({
-          purchaseId: pending.purchaseId,
-          reservationId: status.reservationId,
-        });
-      } catch (err) {
-        if (err instanceof HostedCheckoutClosedError) {
-          setPaying(false);
-          return;
-        }
-        if (!registrationIssue) reportPayError(err instanceof Error ? err.message : "El pago sigue pendiente.");
-      } finally {
-        setPaying(false);
-      }
-      return;
-    }
-    if (registerOnly && pendingRegisterRef.current) {
-      await pendingRegisterRef.current();
-      return;
-    }
+    if (payingRef.current || paymentBlockedRef.current || registrationStartedRef.current || hostedInFlightRef.current) return;
     if (creditBelowMinimum || invalidCreditAmount || (usedStoreCredit > 0 && (creditTotalDiffers || discountStatus === "checking" || waitingOnGift))) return;
     if (isFreeTotal) {
       setPaying(true);
@@ -2124,9 +2003,6 @@ export function CheckoutModal({
         reportPayError(err instanceof Error ? err.message : "No pudimos completar la compra.");
         return;
       }
-      if (usedStoreCredit > 0) {
-        await snapshotPurchaseHistory(brandSlug!);
-      }
       await completePurchase(undefined);
       return;
     }
@@ -2134,7 +2010,7 @@ export function CheckoutModal({
       reportPayError("El formulario de pago todavía no está listo.");
       return;
     }
-    if (paypalFlowRef.current && selectedMethod?.slug === "paypal" && !registerOnly) {
+    if (paypalFlowRef.current && selectedMethod?.slug === "paypal") {
       return;
     }
     setPaying(true);
@@ -2210,6 +2086,10 @@ export function CheckoutModal({
       if (await recoverRecentPurchase()) return;
       paypalFlowRef.current = false;
       setPaying(false);
+      if (isUncertainPaymentError(err)) {
+        showRegistrationIssue(new CheckoutRegistrationIssue(purchaseSupportReference(), chargedRef.current));
+        return;
+      }
       const raw = err instanceof Error ? err.message : "";
       reportPayError(
         /is not a function/i.test(raw)
@@ -2220,13 +2100,9 @@ export function CheckoutModal({
   }
 
   function handlePayClick() {
-    if (payingRef.current || creditRetryBlockedRef.current || invalidCreditAmount || reviewingPurchase || purchaseNotice || (!registerOnly && creditTotalDiffers)) return;
+    if (payingRef.current || hostedInFlightRef.current || paymentBlockedRef.current || invalidCreditAmount || reviewingPurchase || purchaseNotice || creditTotalDiffers) return;
     if (!relevantLines.length) {
       reportPayError("Agrega un paquete o membresía para continuar.");
-      return;
-    }
-    if (registerOnly) {
-      void proceedToPay();
       return;
     }
     if (waitingOnTerms) {
@@ -2258,6 +2134,17 @@ export function CheckoutModal({
   function requestClose() {
     if (blockDismiss) return;
     onClose();
+  }
+
+  if (showPurchaseHistory) {
+    return <AccountModal
+      open
+      client={client}
+      captcha={captcha}
+      brandSlug={brandSlug}
+      initialTab="purchases"
+      onClose={() => setShowPurchaseHistory(false)}
+    />;
   }
 
   return (
@@ -2484,12 +2371,10 @@ export function CheckoutModal({
                   key={registrationIssue.reference}
                   {...registrationIssue}
                   copy={creditCopy}
-                  busy={paying}
-                  action={hostedPendingRef.current?.purchaseId ? creditCopy.checkPayment : creditCopy.registerPurchase}
-                  context={registrationIssue.historyUnverified ? undefined : hostedPendingRef.current?.purchaseId
-                    ? creditCopy.checkPaymentContext
-                    : usedStoreCredit > 0 ? creditCopy.registerCreditContext : creditCopy.registerContext}
-                  onRegister={handlePayClick}
+                  onViewPurchases={() => {
+                    void queryClient.invalidateQueries({ queryKey: ["profile", "purchases"] });
+                    setShowPurchaseHistory(true);
+                  }}
                 />
               ) : creditTotalDiffers ? (
                 <p className="gafa-sdk-state gafa-sdk-state--error" role="alert">
@@ -2542,6 +2427,7 @@ export function CheckoutModal({
                   onHostedCheckout={handleHostedCheckout}
                   onHostedClose={releaseHostedWait}
                   onStart={() => {
+                    if (paymentBlockedRef.current || registrationStartedRef.current) return;
                     setPaying(true);
                     if (selectedMethod?.slug === "paypal") paypalFlowRef.current = true;
                     if (selectedMethod?.slug === "recurrente" || selectedMethod?.slug === "paypal") {
@@ -2559,6 +2445,7 @@ export function CheckoutModal({
                     setTermsAttention(true);
                   }}
                   onError={async (message) => {
+                    if (paymentBlockedRef.current || registrationStartedRef.current) return;
                     if (isPaypalCheckoutCancelMessage(message)) {
                       releaseHostedWait();
                       return;
@@ -2570,7 +2457,11 @@ export function CheckoutModal({
                       paypalHoldTimerRef.current = 0;
                     }
                     setPaying(false);
-                    reportPayError(message);
+                    if (isUncertainPaymentError(message) || chargedRef.current) {
+                      showRegistrationIssue(new CheckoutRegistrationIssue(purchaseSupportReference(), chargedRef.current));
+                    } else {
+                      reportPayError(message);
+                    }
                   }}
                   membershipOptions={
                     membershipPurchase
@@ -2588,11 +2479,7 @@ export function CheckoutModal({
                   payCta={
                     selectedMethod?.slug === "recurrente" && !showCardRemainder
                       ? {
-                          label: registerOnly
-                            ? hostedPendingRef.current?.purchaseId
-                              ? creditCopy.checkPayment
-                              : creditCopy.registerPurchase
-                            : creditCopy.pay(checkoutMoney(total)),
+                          label: creditCopy.pay(checkoutMoney(total)),
                           busyLabel: "Esperando el pago…",
                           busy: paying,
                           disabled:
@@ -2600,7 +2487,7 @@ export function CheckoutModal({
                             creditBelowMinimum ||
                             invalidCreditAmount ||
                             relevantLines.length === 0 ||
-                            (!registerOnly && !waitingOnTerms && !canPay),
+                            (!waitingOnTerms && !canPay),
                           onClick: handlePayClick,
                         }
                       : undefined
@@ -2902,12 +2789,13 @@ export function CheckoutModal({
                     type="button"
                     disabled={
                       paying ||
+                      creatingHosted ||
                       creditBelowMinimum ||
                       invalidCreditAmount ||
-                      (!registerOnly && creditTotalDiffers) ||
+                      creditTotalDiffers ||
                       reviewingPurchase ||
                       relevantLines.length === 0 ||
-                      (!registerOnly && !waitingOnTerms && !canPay)
+                      (!waitingOnTerms && !canPay)
                     }
                     onClick={handlePayClick}
                   >
@@ -2921,13 +2809,9 @@ export function CheckoutModal({
                           : chargeHold
                             ? "Registrando compra…"
                             : "Procesando…"
-                      : registerOnly
-                        ? hostedPendingRef.current?.purchaseId
-                          ? creditCopy.checkPayment
-                          : creditCopy.registerPurchase
-                        : isFreeTotal
-                          ? creditCopy.confirm
-                          : showCardRemainder ? creditCopy.payOrder : creditCopy.pay(checkoutMoney(total))}
+                      : isFreeTotal
+                        ? creditCopy.confirm
+                        : showCardRemainder ? creditCopy.payOrder : creditCopy.pay(checkoutMoney(total))}
                   </button>
                   {!isFreeTotal && selectedMethod?.slug === "paypal" && usedStoreCredit === 0 ? (
                     <div id={PAYPAL_CTA_HIT_ID} className="gafa-checkout__paypal-hit" aria-hidden="true" />
@@ -3244,9 +3128,10 @@ function PayPanel({
         perUnitDiscount = Math.min(unit, remaining / line.amount);
         remaining = Math.max(0, remaining - perUnitDiscount * line.amount);
       }
+      const unitPrice = Math.max(0, unit - perUnitDiscount);
       return {
         name: line.name,
-        unitPrice: Math.max(0, unit - perUnitDiscount),
+        unitPrice,
         quantity: line.amount,
         product_type: gafaFitProductType(line.type),
         product_id: line.id,
@@ -3256,7 +3141,7 @@ function PayPanel({
         width: 1,
         site_id: `${line.type}--${line.id}`,
         type: line.type,
-        totalPrice: Math.max(0, unit - perUnitDiscount),
+        totalPrice: roundMoney(unitPrice * line.amount),
       };
     });
     return storeCreditChargeTotal === undefined ? items : storeCreditLineItems(items, storeCreditChargeTotal);

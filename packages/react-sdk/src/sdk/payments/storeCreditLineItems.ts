@@ -1,6 +1,9 @@
 import type { GafaPayLineItem } from "./gafaPay";
 
-/** Cada precio unitario tiene centavos enteros y la suma coincide con el CTA. */
+/**
+ * GAFApay cobra unitPrice × quantity y gafa.fit recalcula con el catálogo.
+ * totalPrice es informativo y representa el total de la línea.
+ */
 export function storeCreditLineItems(lines: GafaPayLineItem[], chargeTotal: number): GafaPayLineItem[] {
   const lineCents = lines.map((line) => Math.round(line.unitPrice * line.quantity * 100));
   let reduction = lineCents.reduce((sum, cents) => sum + cents, 0) - Math.round(chargeTotal * 100);

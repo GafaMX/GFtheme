@@ -326,10 +326,6 @@ function buildPurchaseFormBody(payload: InitialPurchasePayload): Record<string, 
   if (payload.checkoutToken) {
     body.checkout_token = payload.checkoutToken;
   }
-  // Optional form metadata. The server can use it for idempotency once supported.
-  if (payload.requestReference && !payload.dryRun) {
-    body.request_reference = payload.requestReference;
-  }
   const usedStoreCredit = roundMoney(payload.usedStoreCredit ?? 0);
   if (usedStoreCredit > 0) {
     body.used_store_credit = usedStoreCredit.toFixed(2);
