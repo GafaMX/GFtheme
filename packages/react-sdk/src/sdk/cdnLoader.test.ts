@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import {
   GAFA_SDK_FALLBACK_BUNDLE,
   GAFA_SDK_GITHUB_TIP,
@@ -10,6 +10,9 @@ import {
   parseEmbedVersion,
   resolveBundleUrl,
 } from "./cdnLoader";
+
+import { BANNER_DISMISS_ATTR, BANNER_DISMISS_KEY, buildChromeIntent } from "./inAppBrowser/browserBanner";
+import { browserBannerCopy } from "./inAppBrowser/browserBannerCopy";
 
 const LOADER_PATH = resolve(__dirname, "../../../../scripts/gafa-sdk-loader.js");
 
@@ -46,7 +49,13 @@ describe("gafa-sdk-loader.js", () => {
 
   afterEach(() => {
     delete host.__GAFA_SDK_LOADER__;
+    vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    document.documentElement.removeAttribute("lang");
+    document.documentElement.removeAttribute(BANNER_DISMISS_ATTR);
+    window.history.replaceState(null, "", "/");
+    sessionStorage.removeItem(BANNER_DISMISS_KEY);
     document.head.innerHTML = "";
     document.body.innerHTML = "";
     sessionStorage.removeItem("gafa-sdk-cdn-sha");
@@ -127,5 +136,78 @@ describe("gafa-sdk-loader.js", () => {
       const injected = [...document.querySelectorAll("script")].map((node) => node.getAttribute("src"));
       expect(injected).toContain(GAFA_SDK_FALLBACK_BUNDLE);
     });
+  });
+
+  function startTimeout(userAgent: string) {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn().mockReturnValue(new Promise(() => undefined)));
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(userAgent);
+    // eslint-disable-next-line no-eval
+    eval(readFileSync(LOADER_PATH, "utf8"));
+  }
+
+  it.each([
+    ["es", "", ""],
+    ["en", "", "en-US"],
+    ["fr", "fr-CA", "en-US"],
+  ] as const)("shows the localized %s fallback after nine seconds without the bundle", (language, studio, html) => {
+    document.documentElement.lang = html;
+    document.body.innerHTML = `
+      <script data-gafa-options type="application/json">
+        {"language":"${studio}","THEME":{"colors":{"accent":"#102030"}}}
+      </script>
+      <div data-gafa-v2="meetings-calendar"></div>
+    `;
+    startTimeout("Mozilla/5.0 (iPhone) Instagram");
+    vi.advanceTimersByTime(8999);
+    expect(screen.queryByRole("region")).toBeNull();
+    vi.advanceTimersByTime(1);
+
+    const copy = browserBannerCopy[language];
+    const banner = screen.getByRole("region", { name: copy.title });
+    expect(banner.getAttribute("lang")).toBe(language);
+    expect(banner.style.getPropertyValue("--gafa-banner-accent")).toBe("#102030");
+    expect(within(banner).getByText(copy.ios)).toBeDefined();
+    const close = within(banner).getByRole("button", { name: copy.close });
+    close.focus();
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(screen.queryByRole("region")).toBeNull();
+    expect(sessionStorage.getItem(BANNER_DISMISS_KEY)).toBe("1");
+  });
+
+  it("shows the Chrome intent when the SDK exists but has not rendered a widget", async () => {
+    document.body.innerHTML = '<div data-gafa-sdk-root="1" data-gf-theme="meetings-calendar"></div>';
+    window.history.replaceState(null, "", "/reservar?studio=1#horario");
+    vi.stubGlobal("GafaThemeSDK", { mount: vi.fn(), config: { language: "en" } });
+    startTimeout("Mozilla/5.0 (Linux; Android 14; Pixel 8; wv)");
+
+    vi.advanceTimersByTime(9000);
+    const banner = screen.getByRole("region", { name: "Open in your browser" });
+    expect(within(banner).getByRole("link", { name: "Open in Chrome" }).getAttribute("href")).toBe(
+      buildChromeIntent(window.location),
+    );
+
+    document.querySelector('[data-gafa-sdk-root="1"]')!.innerHTML = '<div class="gafa-sdk"></div>';
+    await Promise.resolve();
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("skips the timeout notice when the SDK already rendered a widget", () => {
+    document.body.innerHTML = '<div data-gafa-sdk-root="1"><div class="gafa-sdk"></div></div>';
+    vi.stubGlobal("GafaThemeSDK", { mount: vi.fn() });
+    startTimeout("Mozilla/5.0 Safari/605.1.15");
+    vi.advanceTimersByTime(9000);
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("allows the timeout notice to be dismissed when session storage throws", () => {
+    vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => {
+      throw new DOMException("The operation is insecure", "SecurityError");
+    });
+    startTimeout("Mozilla/5.0 (iPhone) Instagram");
+    vi.advanceTimersByTime(9000);
+    fireEvent.click(screen.getByRole("button", { name: "Cerrar aviso" }));
+    expect(screen.queryByRole("region")).toBeNull();
+    expect(document.documentElement.hasAttribute(BANNER_DISMISS_ATTR)).toBe(true);
   });
 });

@@ -81,6 +81,12 @@ de overlays ni `MutationObserver`.
 
 **HTML / Webflow / otro:** el mismo `<script src>` + `data-gf-options` + contenedores.
 
+## Navegadores dentro de aplicaciones
+
+Si Instagram, Facebook u otro navegador integrado bloquea el almacenamiento web, el calendario y el SDK siguen funcionando. La sesión de acceso, las preferencias y otros datos del SDK se guardan en memoria para la página actual. Al recargar, es posible que tengas que iniciar sesión de nuevo.
+
+El aviso «Abrir en tu navegador» usa el idioma del estudio. En Android ofrece abrir la página en Chrome. En iPhone y iPad indica cómo abrirla en Safari desde el menú de la aplicación. El loader también puede mostrar el aviso si el SDK no se monta en nueve segundos. Si cierras el aviso, se oculta durante la sesión o, cuando el almacenamiento está bloqueado, hasta que recargues la página.
+
 ## Entornos de API
 
 | `BUQ_ENV` | API | Para qué |

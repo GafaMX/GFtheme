@@ -18,6 +18,12 @@ The first calendar implementation already loads brands, locations, services, sta
 
 Preselect a service with `?service=123` (id) or the v1 query `?filter_service=Pilates+Reformer` (name). The HTML default is `filter-bq-service-default` with the same id-or-name value. Location already works the same way via `?location=200`.
 
+## In-app browsers
+
+If an in-app browser or WebView blocks browser storage, the calendar and SDK can still load. The SDK keeps tokens, preferences, and other SDK state in memory for the current page. Reloading the page can require signing in again.
+
+A dismissible notice in the studio’s configured language offers to open the page in Chrome on Android and explains how to open it in Safari on iPhone or iPad. The CDN loader can also show the notice if the SDK fails to mount within nine seconds. Dismissal lasts for the browser session when session storage works, or for the current page when it is blocked.
+
 ## Programmatic usage
 
 ```ts
