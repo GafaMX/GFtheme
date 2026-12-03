@@ -22,11 +22,11 @@ Preselect a service with `?service=123` (id) or the v1 query `?filter_service=Pi
 
 If an in-app browser or WebView blocks browser storage, the calendar and SDK can still load. The SDK keeps tokens, preferences, and other SDK state in memory for the current page. Reloading the page can require signing in again.
 
-The dismissible notice appears in Instagram or Facebook/Messenger, or when the browser storage check fails. It uses the studio’s configured language, offers to open the page in Chrome on Android, and explains how to open it in Safari on iPhone or iPad. On pages with SDK widget containers, the CDN loader uses the same eligibility rules if no widget has mounted after nine seconds. Dismissal lasts for the session with working storage, for one day through a first-party cookie if storage is blocked, or for the current page if cookies are also unavailable. The notice sits above fixed bottom navigation. Use `data-gafa-bottom-dock` on custom fixed docks that have no navigation landmark.
+The notice appears on pages with SDK widgets when the storage probe fails. With working storage, the loader only shows it if an Instagram or Facebook/Messenger browser still has no mounted widget after nine seconds. The notice uses the studio’s language and offers Chrome on Android or Safari instructions on iPhone and iPad.
 
-When buq-app or a studio app loads a URL shared with the public site, inject `window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true;` into that WebView together with the SSO token. Use a document-start UserScript where available. The SDK observes the flag during mounting, and the loader checks it at the nine-second deadline.
+Closing the notice removes it from the page and sets the 24-hour first-party cookie `buq_aviso_navegador`. The SDK also records dismissal in session storage when available and remembers it on the current page. The notice sits above `.aw-tabs`, `[data-buq-dock]`, and fixed bottom navigation. Custom fixed docks can use `data-gafa-bottom-dock`.
 
-App-only pages can set `"disableOpenInBrowserBanner": true` in the `data-gf-options` or `data-gafa-options` JSON. Programmatic app hosts can pass `disableOpenInBrowserBanner: true` to `createGafaSdk`. Keep the opt-out scoped to the app so public visitors can still see the notice in Instagram.
+When buq-app or a studio app loads a URL shared with the public site, inject `window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true;` in that WebView alongside SSO. A document-start UserScript prevents the notice from appearing during startup. App-only pages can set `"disableOpenInBrowserBanner": true` in the `data-gf-options` or `data-gafa-options` JSON, add `data-buq-disable-open-in-browser-banner` to the embed script, or pass `disableOpenInBrowserBanner: true` to `createGafaSdk`.
 
 ## Programmatic usage
 

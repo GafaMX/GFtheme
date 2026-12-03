@@ -1,16 +1,17 @@
 export const BANNER_DISMISS_KEY = "gafa-sdk:browser-banner-dismissed";
 export const BANNER_DISMISS_ATTR = "data-gafa-browser-banner-dismissed";
-export const BANNER_DISMISS_COOKIE = "gf_oib_dismissed=1; Path=/; Max-Age=86400; SameSite=Lax";
+export const BANNER_DISMISS_COOKIE = "buq_aviso_navegador=1; Path=/; Max-Age=86400; SameSite=Lax";
 
 export function hasBannerDismissalCookie(doc: Document): boolean {
   try {
-    return /(?:^|;\s*)gf_oib_dismissed=1(?:;|$)/.test(doc.cookie);
+    return /(?:^|;\s*)buq_aviso_navegador=1(?:;|$)/.test(doc.cookie);
   } catch {
     return false;
   }
 }
 
 const DISABLE_BANNER_FLAG = "__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__";
+const DISABLE_BANNER_ATTR = "data-buq-disable-open-in-browser-banner";
 
 declare global {
   interface Window {
@@ -19,7 +20,10 @@ declare global {
 }
 
 export function isBrowserBannerDisabled(win: Window): boolean {
-  return win[DISABLE_BANNER_FLAG] === true;
+  if (win[DISABLE_BANNER_FLAG] === true) return true;
+  return Array.from(win.document.querySelectorAll(`[${DISABLE_BANNER_ATTR}]`)).some(
+    (node) => !/^(false|0|no)$/i.test(node.getAttribute(DISABLE_BANNER_ATTR)?.trim() ?? ""),
+  );
 }
 
 /** The app can inject the flag after the SDK has already started mounting. */
@@ -32,6 +36,15 @@ export function watchBrowserBannerOptOut(win: Window, onDisable: () => void): ()
     }, 100);
     return () => win.clearInterval(timer);
   }
+
+  const observer = new MutationObserver(() => {
+    if (isBrowserBannerDisabled(win)) onDisable();
+  });
+  observer.observe(win.document.documentElement, {
+    subtree: true,
+    attributes: true,
+    attributeFilter: [DISABLE_BANNER_ATTR],
+  });
 
   let value = win[DISABLE_BANNER_FLAG];
   const setValue = (next: boolean | undefined) => {
@@ -46,6 +59,7 @@ export function watchBrowserBannerOptOut(win: Window, onDisable: () => void): ()
   });
 
   return () => {
+    observer.disconnect();
     if (Object.getOwnPropertyDescriptor(win, DISABLE_BANNER_FLAG)?.set !== setValue) return;
     if (!original && value === undefined) {
       delete win[DISABLE_BANNER_FLAG];
@@ -65,9 +79,15 @@ export function watchBottomDock(doc: Document, win: Window, host: HTMLElement): 
   const update = () => {
     const height = doc.documentElement.clientHeight || win.innerHeight;
     let offset = 0;
-    for (const dock of doc.querySelectorAll("nav, [role='navigation'], [data-gafa-bottom-dock], .gafa-concierge-bar")) {
+    const studioDockSelector = ".aw-tabs, [data-buq-dock]";
+    const docks = doc.querySelectorAll(`${studioDockSelector}, nav, [role='navigation'], [data-gafa-bottom-dock], .gafa-concierge-bar`);
+    for (const dock of docks) {
       const rect = dock.getBoundingClientRect();
-      if (!rect.height || rect.top < height / 2) continue;
+      if (!rect.height || rect.top < height / 2 || rect.top >= height) continue;
+      if (dock.matches(studioDockSelector)) {
+        offset = Math.max(offset, height - rect.top);
+        continue;
+      }
       for (let element: Element | null = dock; element && element !== doc.body; element = element.parentElement) {
         const { position, bottom } = win.getComputedStyle(element);
         if ((position === "fixed" || position === "sticky") && bottom !== "auto") {
@@ -88,10 +108,6 @@ export function watchBottomDock(doc: Document, win: Window, host: HTMLElement): 
     observer.disconnect();
     win.removeEventListener("resize", update);
   };
-}
-
-export function isInAppBrowser(userAgent: string): boolean {
-  return /\b(?:Instagram|FBAN|FBAV|FB_IAB)\b/i.test(userAgent);
 }
 
 export function isIOS(userAgent: string, maxTouchPoints: number): boolean {

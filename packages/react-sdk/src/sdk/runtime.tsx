@@ -312,9 +312,9 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
       mounts.add(mounted);
       mountsByElement.set(element, mounted);
       if (element instanceof HTMLElement) markSdkRoot(element);
-      if (!checkedBrowserBanner) {
+      if (!checkedBrowserBanner && element.isConnected) {
         checkedBrowserBanner = true;
-        unmountBrowserBanner = mountBrowserBanner(element.ownerDocument, config);
+        unmountBrowserBanner = mountBrowserBanner(element, config);
       }
       return mounted;
     } catch (error) {

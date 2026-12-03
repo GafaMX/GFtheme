@@ -58,15 +58,15 @@ describe("gafa-sdk-loader.js", () => {
     act(() => sdk?.unmountAll());
     sdk = undefined;
     delete host.__GAFA_SDK_LOADER__;
-    vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     delete window.GafaThemeSDK;
     delete window.GafaSdk;
     delete window.GafaSdkReady;
     delete window.GAFA_SDK_AUTOSCAN;
     delete window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__;
-    document.cookie = "gf_oib_dismissed=; Path=/; Max-Age=0";
+    document.cookie = "buq_aviso_navegador=; Path=/; Max-Age=0";
     document.documentElement.removeAttribute("lang");
     document.documentElement.removeAttribute(BANNER_DISMISS_ATTR);
     window.history.replaceState(null, "", "/");
@@ -155,10 +155,12 @@ describe("gafa-sdk-loader.js", () => {
 
   function startTimeout(userAgent: string) {
     vi.useFakeTimers();
+    const schedule = vi.spyOn(window, "setTimeout");
     vi.stubGlobal("fetch", vi.fn().mockReturnValue(new Promise(() => undefined)));
     vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(userAgent);
     // eslint-disable-next-line no-eval
     eval(readFileSync(LOADER_PATH, "utf8"));
+    return schedule;
   }
 
   function calendarPage(options: Record<string, unknown> = {}, attribute = "data-gafa-options") {
@@ -197,15 +199,16 @@ describe("gafa-sdk-loader.js", () => {
     const close = within(banner).getByRole("button", { name: copy.close });
     close.focus();
     fireEvent.keyDown(close, { key: "Escape" });
-    expect(screen.queryByRole("region")).toBeNull();
+    expect(document.querySelector("[data-gafa-browser-banner]")).toBeNull();
     expect(sessionStorage.getItem(BANNER_DISMISS_KEY)).toBe("1");
+    expect(document.cookie).toContain("buq_aviso_navegador=1");
   });
 
 
   it.each([safari, chrome, webView])("keeps the notice hidden on a slow mount with working storage and UA %s", (ua) => {
     calendarPage({ TOKENMOVIL: null });
-    startTimeout(ua);
-    expect(vi.getTimerCount()).toBe(1);
+    const schedule = startTimeout(ua);
+    expect(schedule).not.toHaveBeenCalledWith(expect.any(Function), 9000);
     vi.advanceTimersByTime(9000);
     expect(screen.queryByRole("region")).toBeNull();
   });
@@ -228,8 +231,9 @@ describe("gafa-sdk-loader.js", () => {
       "legacy-only": '<div data-gf-theme="fancy" data-gafa-v2="meetings-calendar"></div>',
       unsupported: '<div data-gf-theme="cross-sell"></div>',
     }[kind];
-    startTimeout(instagram);
-    expect(vi.getTimerCount()).toBe(0);
+    vi.spyOn(window, "sessionStorage", "get").mockReturnValue(null as unknown as Storage);
+    const schedule = startTimeout(instagram);
+    expect(schedule).not.toHaveBeenCalledWith(expect.any(Function), 9000);
     vi.advanceTimersByTime(9000);
     expect(screen.queryByRole("region")).toBeNull();
   });
@@ -238,11 +242,11 @@ describe("gafa-sdk-loader.js", () => {
     "arms the timer on the registered %s shortcode once the document is ready",
     (shortcode) => {
       vi.spyOn(document, "readyState", "get").mockReturnValue("loading");
-      startTimeout(instagram);
-      expect(vi.getTimerCount()).toBe(0);
+      const schedule = startTimeout(instagram);
+      expect(schedule).not.toHaveBeenCalledWith(expect.any(Function), 9000);
       document.body.innerHTML = `<div data-gf-theme="${shortcode}"></div>`;
       document.dispatchEvent(new Event("DOMContentLoaded"));
-      expect(vi.getTimerCount()).toBe(1);
+      expect(schedule).toHaveBeenCalledWith(expect.any(Function), 9000);
     },
   );
 
@@ -272,17 +276,50 @@ describe("gafa-sdk-loader.js", () => {
     bootCalendar();
     expect(document.querySelector('[data-gafa-sdk-root="1"] > .gafa-sdk .gafa-calendar-toolbar')).not.toBeNull();
 
-    startTimeout(instagram);
-    expect(vi.getTimerCount()).toBe(0);
+    const schedule = startTimeout(instagram);
+    expect(schedule).not.toHaveBeenCalledWith(expect.any(Function), 9000);
     vi.advanceTimersByTime(9000);
     expect(screen.queryByRole("region")).toBeNull();
   });
 
-  it("shows the notice in a generic WebView with null storage", () => {
+  it("keeps Instagram with working storage banner-free when the calendar mounts before the deadline", () => {
+    calendarPage();
+    startTimeout(instagram);
+    expect(screen.queryByRole("region")).toBeNull();
+    vi.advanceTimersByTime(1000);
+    bootCalendar();
+    expect(document.querySelector('[data-gafa-sdk-root="1"] > .gafa-sdk .gafa-calendar-toolbar')).not.toBeNull();
+
+    vi.advanceTimersByTime(8000);
+    expect(document.querySelector("[data-gafa-browser-banner]")).toBeNull();
+  });
+
+  it("hands an immediate blocked-storage notice off to the mounted SDK", async () => {
+    calendarPage();
+    vi.spyOn(window, "localStorage", "get").mockReturnValue(null as unknown as Storage);
+    startTimeout(chrome);
+    expect(document.querySelector('[data-gafa-browser-banner="loader"]')).not.toBeNull();
+    bootCalendar();
+    await Promise.resolve();
+    expect(document.querySelector('[data-gafa-browser-banner="loader"]')).toBeNull();
+    expect(document.querySelector('[data-gafa-browser-banner="sdk"]')).not.toBeNull();
+  });
+
+  it("offsets above the data-buq-dock before the SDK has loaded", () => {
+    calendarPage();
+    const dock = document.body.appendChild(document.createElement("div"));
+    dock.setAttribute("data-buq-dock", "");
+    vi.spyOn(dock, "getBoundingClientRect").mockReturnValue(new DOMRect(0, window.innerHeight - 64, 390, 64));
+    vi.spyOn(window, "localStorage", "get").mockReturnValue(null as unknown as Storage);
+    startTimeout(chrome);
+    const host = document.querySelector<HTMLElement>('[data-gafa-browser-banner="loader"]');
+    expect(host?.style.getPropertyValue("--gafa-banner-dock-offset")).toBe("64px");
+  });
+
+  it("shows the notice immediately in a generic WebView with null storage", () => {
     calendarPage();
     vi.spyOn(window, "localStorage", "get").mockReturnValue(null as unknown as Storage);
     startTimeout(webView);
-    vi.advanceTimersByTime(9000);
     expect(screen.getByRole("link", { name: "Abrir en Chrome" })).toBeDefined();
   });
 
@@ -292,11 +329,10 @@ describe("gafa-sdk-loader.js", () => {
       throw new DOMException("The operation is insecure", "SecurityError");
     });
     startTimeout(safari);
-    vi.advanceTimersByTime(9000);
     fireEvent.click(screen.getByRole("button", { name: "Cerrar aviso" }));
-    expect(screen.queryByRole("region")).toBeNull();
+    expect(document.querySelector("[data-gafa-browser-banner]")).toBeNull();
     expect(document.documentElement.hasAttribute(BANNER_DISMISS_ATTR)).toBe(true);
-    expect(document.cookie).toContain("gf_oib_dismissed=1");
+    expect(document.cookie).toContain("buq_aviso_navegador=1");
   });
 
   it("does not show the timeout banner when storage is blocked and the dismissal cookie is present", () => {
@@ -342,12 +378,31 @@ describe("gafa-sdk-loader.js", () => {
 
   it("honors the window flag injected after the loader starts and before the deadline", () => {
     calendarPage();
-    startTimeout(instagram);
-    expect(vi.getTimerCount()).toBe(1);
+    const schedule = startTimeout(instagram);
+    expect(schedule).toHaveBeenCalledWith(expect.any(Function), 9000);
     vi.advanceTimersByTime(8500);
     window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true;
     vi.advanceTimersByTime(500);
     expect(document.querySelector('[data-gafa-browser-banner="loader"]')).toBeNull();
+  });
+
+  it("honors the data attribute before the bundle arrives", () => {
+    calendarPage();
+    document.querySelector("[data-gafa-options]")!.setAttribute("data-buq-disable-open-in-browser-banner", "");
+    vi.spyOn(window, "localStorage", "get").mockReturnValue(null as unknown as Storage);
+    startTimeout(instagram);
+    vi.advanceTimersByTime(9000);
+    expect(document.querySelector("[data-gafa-browser-banner]")).toBeNull();
+  });
+
+  it("removes the plain-DOM banner if the app opts out after it is visible", () => {
+    calendarPage();
+    vi.spyOn(window, "sessionStorage", "get").mockReturnValue(null as unknown as Storage);
+    startTimeout(safari);
+    expect(document.querySelector('[data-gafa-browser-banner="loader"]')).not.toBeNull();
+    window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true;
+    vi.advanceTimersByTime(100);
+    expect(document.querySelector("[data-gafa-browser-banner]")).toBeNull();
   });
 
   it("still shows the eligible timeout notice on websites carrying TOKENMOVIL", () => {

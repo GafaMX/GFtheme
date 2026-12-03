@@ -11,7 +11,6 @@ import {
   buildChromeIntent,
   hasBannerDismissalCookie,
   isBrowserBannerDisabled,
-  isInAppBrowser,
   isIOS,
   watchBottomDock,
   watchBrowserBannerOptOut,
@@ -27,8 +26,8 @@ function wasDismissed(doc: Document): boolean {
 
 function shouldShowOpenInBrowserBanner(doc: Document, win: Window, config: GafaSdkConfig): boolean {
   if (config.disableOpenInBrowserBanner || isBrowserBannerDisabled(win) || wasDismissed(doc)) return false;
-  return isInAppBrowser(win.navigator.userAgent) ||
-    !safeStorage.isAvailable("local") || !safeStorage.isAvailable("session");
+  // A widget is already mounting. The CDN loader handles a social-browser timeout.
+  return !safeStorage.isAvailable("local") || !safeStorage.isAvailable("session");
 }
 
 function BrowserBanner({ doc, language, onDismiss }: {
@@ -45,14 +44,13 @@ function BrowserBanner({ doc, language, onDismiss }: {
   const instruction = isIOS(navigator.userAgent, navigator.maxTouchPoints) ? copy.ios : copy.generic;
 
   function dismiss() {
-    if (!safeStorage.setItem("session", BANNER_DISMISS_KEY, "1")) {
-      try {
-        doc.cookie = BANNER_DISMISS_COOKIE;
-      } catch {
-        // The storage fallback still remembers this dismissal on this page.
-      }
-    }
     doc.documentElement.setAttribute(BANNER_DISMISS_ATTR, "");
+    safeStorage.setItem("session", BANNER_DISMISS_KEY, "1");
+    try {
+      doc.cookie = BANNER_DISMISS_COOKIE;
+    } catch {
+      // The storage fallback still remembers this dismissal on this page.
+    }
     onDismiss();
   }
 
@@ -78,9 +76,10 @@ function BrowserBanner({ doc, language, onDismiss }: {
   );
 }
 
-export function mountBrowserBanner(doc: Document, config: GafaSdkConfig): (() => void) | undefined {
+export function mountBrowserBanner(mountPoint: Element, config: GafaSdkConfig): (() => void) | undefined {
+  const doc = mountPoint.ownerDocument;
   const win = doc.defaultView;
-  if (!doc.body || !win || doc.querySelector('[data-gafa-browser-banner="sdk"]')) return;
+  if (!mountPoint.isConnected || !doc.body || !win || doc.querySelector('[data-gafa-browser-banner="sdk"]')) return;
   if (!shouldShowOpenInBrowserBanner(doc, win, config)) return;
 
   const host = doc.createElement("div");
@@ -88,22 +87,21 @@ export function mountBrowserBanner(doc: Document, config: GafaSdkConfig): (() =>
   doc.body.appendChild(host);
   const root = createRoot(host);
   const stopWatchingDock = watchBottomDock(doc, win, host);
-  const hide = () => {
-    root.render(null);
-    stopWatchingOptOut();
-    stopWatchingDock();
-  };
-  const stopWatchingOptOut = watchBrowserBannerOptOut(win, hide);
-  root.render(
-    <ThemeProvider theme={config.theme} storageScope={`${config.companyId}:${config.publicClientId ?? "x"}`}>
-      <BrowserBanner doc={doc} language={config.language} onDismiss={hide} />
-    </ThemeProvider>,
-  );
-
-  return () => {
+  let removed = false;
+  const remove = () => {
+    if (removed) return;
+    removed = true;
     stopWatchingOptOut();
     stopWatchingDock();
     root.unmount();
     host.remove();
   };
+  const stopWatchingOptOut = watchBrowserBannerOptOut(win, remove);
+  root.render(
+    <ThemeProvider theme={config.theme} storageScope={`${config.companyId}:${config.publicClientId ?? "x"}`}>
+      <BrowserBanner doc={doc} language={config.language} onDismiss={remove} />
+    </ThemeProvider>,
+  );
+
+  return remove;
 }

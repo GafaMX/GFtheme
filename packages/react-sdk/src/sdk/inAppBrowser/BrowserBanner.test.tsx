@@ -1,20 +1,25 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { legacyOptionsToConfig, parseSdkConfig, type GafaSdkConfigInput } from "../config";
 import { safeStorage } from "../storage/safeStorage";
 import { mountBrowserBanner } from "./BrowserBanner";
-import { BANNER_DISMISS_ATTR, BANNER_DISMISS_COOKIE, BANNER_DISMISS_KEY, buildChromeIntent, isInAppBrowser } from "./browserBanner";
+import { BANNER_DISMISS_ATTR, BANNER_DISMISS_COOKIE, BANNER_DISMISS_KEY, buildChromeIntent } from "./browserBanner";
 
 const safari = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1";
 const chrome = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/129.0.0.0 Mobile Safari/537.36";
 const instagram = `${safari} Instagram 350.0.0.0`;
 const webView = chrome.replace("Pixel 8)", "Pixel 8; wv)");
 let unmount: (() => void) | undefined;
+let mountPoint: HTMLElement;
+
+beforeEach(() => {
+  mountPoint = document.body.appendChild(document.createElement("div"));
+});
 
 function mount(userAgent: string, language?: string, options?: Partial<GafaSdkConfigInput>) {
   vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(userAgent);
   const config = parseSdkConfig({ companyId: 1, language, ...options });
-  act(() => { unmount = mountBrowserBanner(document, config); });
+  act(() => { unmount = mountBrowserBanner(mountPoint, config); });
 }
 
 afterEach(() => {
@@ -22,21 +27,10 @@ afterEach(() => {
   unmount = undefined;
   vi.restoreAllMocks();
   delete window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__;
-  document.cookie = "gf_oib_dismissed=; Path=/; Max-Age=0";
+  document.cookie = "buq_aviso_navegador=; Path=/; Max-Age=0";
   document.documentElement.removeAttribute(BANNER_DISMISS_ATTR);
   safeStorage.removeItem("session", BANNER_DISMISS_KEY);
-});
-
-it.each([
-  [instagram, true],
-  [`${safari} [FBAN/FBIOS;FBAV/485.0.0.39.84;]`, true],
-  [`${safari} [FBAV/485.0.0.39.84;]`, true],
-  [`${chrome} [FB_IAB/FB4A;]`, true],
-  [webView, false],
-  [safari, false],
-  [chrome, false],
-])("detects in-app browsers in %s as %s", (ua, expected) => {
-  expect(isInAppBrowser(ua)).toBe(expected);
+  document.body.replaceChildren();
 });
 
 it("builds Chrome intents that preserve the scheme, host, path, query and fragment", () => {
@@ -55,6 +49,7 @@ it.each([
   ["en-US", "Open in your browser", 'Tap ⋯, then "Open in Safari".'],
   ["fr-CA", "Ouvrir dans votre navigateur", "Touchez ⋯, puis « Ouvrir dans Safari »."],
 ])("shows the iOS instructions in %s without a navigation action", (language, title, copy) => {
+  vi.spyOn(window, "sessionStorage", "get").mockReturnValue(null as unknown as Storage);
   mount(instagram, language);
   const banner = screen.getByRole("region", { name: title });
   expect(within(banner).getByText(copy)).toBeDefined();
@@ -72,7 +67,9 @@ it("offers Chrome and remembers keyboard dismissal when Android WebView storage 
   close.focus();
   fireEvent.keyDown(close, { key: "Escape" });
   expect(screen.queryByRole("region")).toBeNull();
+  expect(document.querySelector("[data-gafa-browser-banner]")).toBeNull();
   expect(safeStorage.getItem("session", BANNER_DISMISS_KEY)).toBe("1");
+  expect(document.cookie).toContain("buq_aviso_navegador=1");
 
   act(() => unmount?.());
   document.documentElement.removeAttribute(BANNER_DISMISS_ATTR);
@@ -92,8 +89,8 @@ it("remembers a dismissal across remounts using the cookie when storage is block
   const storageGetter = vi.spyOn(window, "sessionStorage", "get").mockReturnValue(null as unknown as Storage);
   mount(instagram, "es");
   fireEvent.click(screen.getByRole("button", { name: "Cerrar aviso" }));
-  expect(document.cookie).toContain("gf_oib_dismissed=1");
-  expect(screen.queryByRole("region")).toBeNull();
+  expect(document.cookie).toContain("buq_aviso_navegador=1");
+  expect(document.querySelector("[data-gafa-browser-banner]")).toBeNull();
   act(() => unmount?.());
 
   // Simulate a fresh document with the same cookie and no page memory.
@@ -117,7 +114,7 @@ it("remembers dismissal in memory when storage and cookies both throw", () => {
   expect(screen.queryByRole("region")).toBeNull();
 });
 
-it.each([safari, chrome, webView])("stays hidden with working storage and no social-app UA", (userAgent) => {
+it.each([safari, chrome, webView, instagram])("stays hidden after mounting with working storage (%s)", (userAgent) => {
   mount(userAgent);
   expect(unmount).toBeUndefined();
   expect(screen.queryByRole("region")).toBeNull();
@@ -129,17 +126,19 @@ it.each([
 ])("honors the app opt-out from programmatic or embed config", (config) => {
   vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(instagram);
   vi.spyOn(window, "localStorage", "get").mockReturnValue(null as unknown as Storage);
-  act(() => { unmount = mountBrowserBanner(document, config); });
+  act(() => { unmount = mountBrowserBanner(mountPoint, config); });
   expect(unmount).toBeUndefined();
   expect(screen.queryByRole("region")).toBeNull();
 });
 
-it("leaves the Instagram notice enabled when the page sets the registration field TOKENMOVIL", () => {
+it("still shows with blocked storage when the page sets the registration field TOKENMOVIL", () => {
+  vi.spyOn(window, "sessionStorage", "get").mockReturnValue(null as unknown as Storage);
   mount(instagram, "en", { tokenMovil: "registration-field" });
   expect(screen.getByRole("region", { name: "Open in your browser" })).toBeDefined();
 });
 
 it("never mounts the notice if the app already set the window flag", () => {
+  vi.spyOn(window, "sessionStorage", "get").mockReturnValue(null as unknown as Storage);
   window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true;
   mount(instagram, "en");
   expect(unmount).toBeUndefined();
@@ -147,20 +146,49 @@ it("never mounts the notice if the app already set the window flag", () => {
 });
 
 it("honors a runtime flag set after the SDK starts mounting but before React commits", () => {
+  vi.spyOn(window, "sessionStorage", "get").mockReturnValue(null as unknown as Storage);
   vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(instagram);
   act(() => {
-    unmount = mountBrowserBanner(document, parseSdkConfig({ companyId: 1, language: "en" }));
+    unmount = mountBrowserBanner(mountPoint, parseSdkConfig({ companyId: 1, language: "en" }));
     window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true;
   });
   expect(screen.queryByRole("region")).toBeNull();
 });
 
-it("hides an already visible notice when the app sets its window flag", () => {
+it("removes the visible notice and container when the app sets its window flag", () => {
+  vi.spyOn(window, "sessionStorage", "get").mockReturnValue(null as unknown as Storage);
   mount(instagram, "en");
   expect(screen.getByRole("region", { name: "Open in your browser" })).toBeDefined();
   act(() => { window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true; });
-  expect(screen.queryByRole("region")).toBeNull();
+  expect(document.querySelector("[data-gafa-browser-banner]")).toBeNull();
   act(() => unmount?.());
   unmount = undefined;
   expect(window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__).toBe(true);
+});
+
+it("honors the data-buq-disable-open-in-browser-banner attribute with blocked storage", () => {
+  document.body.appendChild(document.createElement("script")).setAttribute("data-buq-disable-open-in-browser-banner", "");
+  vi.spyOn(window, "sessionStorage", "get").mockReturnValue(null as unknown as Storage);
+  mount(instagram, "en");
+  expect(document.querySelector("[data-gafa-browser-banner]")).toBeNull();
+});
+
+it("requires a connected SDK mount point even with blocked storage", () => {
+  mountPoint.remove();
+  vi.spyOn(window, "localStorage", "get").mockReturnValue(null as unknown as Storage);
+  mount(instagram);
+  expect(unmount).toBeUndefined();
+  expect(screen.queryByRole("region")).toBeNull();
+});
+
+it.each([".aw-tabs", "[data-buq-dock]"])("measures and offsets above the studio dock %s", (selector) => {
+  const dock = document.body.appendChild(document.createElement("div"));
+  if (selector === ".aw-tabs") dock.className = "aw-tabs";
+  else dock.setAttribute("data-buq-dock", "");
+  vi.spyOn(dock, "getBoundingClientRect").mockReturnValue(new DOMRect(0, window.innerHeight - 56, 390, 56));
+  vi.spyOn(window, "localStorage", "get").mockReturnValue(null as unknown as Storage);
+
+  mount(instagram, "en");
+  const host = document.querySelector<HTMLElement>('[data-gafa-browser-banner="sdk"]');
+  expect(host?.style.getPropertyValue("--gafa-banner-dock-offset")).toBe("56px");
 });
