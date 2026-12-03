@@ -14,6 +14,7 @@ export type Brand = {
   gafapayClientSecret?: string | null;
   /** Prefijo/código de la marca (Q/GTQ, €/EUR, $/MXN). */
   currency?: CheckoutCurrency;
+  storeCreditCurrency?: CheckoutCurrency | null;
 };
 
 export type Location = {
@@ -401,6 +402,8 @@ export type CheckoutConfig = {
   locationSlug: string;
   meetingId?: number;
   currency: CheckoutCurrency;
+  /** Explicit studio currency, or null when the legacy formatter supplied a fallback. */
+  storeCreditCurrency?: CheckoutCurrency | null;
   paymentMethods: FrontPaymentMethod[];
   termsConditionsLink?: string | null;
   giftCardsEnabled: boolean;

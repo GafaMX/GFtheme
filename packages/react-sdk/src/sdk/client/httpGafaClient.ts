@@ -937,7 +937,10 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
 
   function checkoutCurrency(raw: RawBrand["currency"]): CheckoutConfig["currency"] | undefined {
     // A symbol alone cannot identify the studio's currency.
-    if (raw && typeof raw === "object" && !(raw.code3 ?? raw.code ?? raw.iso)?.trim()) return undefined;
+    if (raw && typeof raw === "object") {
+      const code = raw.code3 ?? raw.code ?? raw.iso;
+      if (typeof code !== "string" || !code.trim()) return undefined;
+    }
     const currency = resolveMoneyCurrency(raw);
     if (!currency || !/^[A-Z]{3}$/.test(currency.code)) return undefined;
     const locale = typeof raw === "object" ? raw?.locale : undefined;
@@ -957,7 +960,8 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
       gafapayClientId:
         config.safeTestMode || raw.gafapay_client_id == null ? null : String(raw.gafapay_client_id),
       gafapayClientSecret: config.safeTestMode ? null : (raw.gafapay_client_secret ?? null),
-      currency: checkoutCurrency(raw.currency),
+      currency: resolveMoneyCurrency(raw.currency) ?? undefined,
+      storeCreditCurrency: checkoutCurrency(raw.currency) ?? null,
     };
   }
 
@@ -1921,15 +1925,21 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         );
       }
 
-      const studioCurrency = checkoutCurrency(currencyRaw) ?? brand?.currency;
+      const studioCurrency = checkoutCurrency(currencyRaw) ?? brand?.storeCreditCurrency;
+      const rawCurrency = typeof currencyRaw === "object" ? currencyRaw : undefined;
       const checkoutConfig: CheckoutConfig = {
         brandSlug: payload.brandSlug,
         locationSlug: payload.locationSlug,
         meetingId: payload.meetingId != null ? Number(payload.meetingId) : undefined,
-        currency: {
-          ...(studioCurrency ?? { prefix: "", suffix: "", code: "" }),
-          locale: studioCurrency?.locale || brand?.currency?.locale || doc.documentElement.lang || undefined,
+        currency: resolveMoneyCurrency(currencyRaw) ?? {
+          prefix: rawCurrency?.prefijo ?? "$",
+          suffix: rawCurrency?.sufijo ?? rawCurrency?.code3 ?? "MXN",
+          code: rawCurrency?.code3 ?? "MXN",
         },
+        storeCreditCurrency: studioCurrency ? {
+          ...studioCurrency,
+          locale: studioCurrency.locale || brand?.storeCreditCurrency?.locale || doc.documentElement.lang || undefined,
+        } : null,
         minimumCardCharge: config.minimumCardCharge,
         paymentMethods,
         termsConditionsLink: brand?.termsConditionsLink ?? null,

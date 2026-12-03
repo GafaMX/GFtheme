@@ -29,6 +29,7 @@ export type SplitEnrollmentResult = {
   enrollmentAttempted: boolean;
   membershipPayment: GafaPaySuccess;
   enrollmentPayment?: GafaPaySuccess;
+  enrollmentCreditFailed?: true;
   membershipTotal?: number;
   enrollmentTotal?: number;
   warning?: string;
@@ -94,9 +95,9 @@ export async function runSplitEnrollmentCheckout(input: {
   let lastError: unknown;
   const covered = enrollmentCredit >= enrollmentLine.price * enrollmentLine.amount;
   for (let attempt = 0; attempt < ENROLLMENT_CHARGE_ATTEMPTS; attempt += 1) {
-    let registeringWithCredit = false;
+    let enrollmentPayment: GafaPaySuccess | undefined;
     try {
-      const enrollmentPayment = covered ? undefined : await input.chargeEnrollment();
+      enrollmentPayment = covered ? undefined : await input.chargeEnrollment();
       const registerEnrollment = () =>
         input.reservate({
           lines: [enrollmentLine],
@@ -108,8 +109,7 @@ export async function runSplitEnrollmentCheckout(input: {
           subscribe: false,
           setPayment: false,
         });
-      registeringWithCredit = enrollmentCredit > 0;
-      const result = registeringWithCredit ? await registerEnrollment() : await retryReservate(registerEnrollment);
+      const result = enrollmentCredit > 0 ? await registerEnrollment() : await retryReservate(registerEnrollment);
       return {
         membershipOk: true,
         enrollmentOk: true,
@@ -121,7 +121,18 @@ export async function runSplitEnrollmentCheckout(input: {
       };
     } catch (error) {
       lastError = error;
-      if (registeringWithCredit) break;
+      if (enrollmentCredit > 0) {
+        // A failed gateway response may still represent a charge. Leave both failures for history lookup.
+        return {
+          membershipOk: true,
+          enrollmentOk: false,
+          enrollmentAttempted: true,
+          membershipPayment: input.membershipPayment,
+          enrollmentPayment,
+          membershipTotal,
+          enrollmentCreditFailed: true,
+        };
+      }
       if (attempt + 1 < ENROLLMENT_CHARGE_ATTEMPTS) await wait(400);
     }
   }

@@ -412,6 +412,45 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
     expect(screen.getByRole("button", { name: "Confirmar pedido" })).toBeTruthy();
   });
 
+  it("muestra el decimal interpretado de inmediato cuando el separador no es de miles", async () => {
+    useCartStore.setState({ lines: [{ ...paidLine, price: 1700 }] });
+    renderCheckout(mockClient({
+      getCheckoutConfig: async () => checkoutConfig({ canRedeemStoreCredit: true, storeCreditBalance: 1600 }),
+    }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Usar mi crédito en tienda" }));
+    const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Monto a usar" });
+    fireEvent.change(field, { target: { value: "1.500" } });
+    expect(field.value).toBe("1.50");
+    expect(screen.getByRole("button", { name: "Pagar $1,698.50" })).toBeTruthy();
+    fireEvent.change(field, { target: { value: "1,500" } });
+    expect(screen.getByRole("button", { name: "Pagar $200.00" })).toBeTruthy();
+  });
+
+  it.each([
+    [{ prefix: "$", suffix: "MXN", code: "MXN" }, "Pagar $1,275.50"],
+    [{ prefix: "£", suffix: "", code: "MXN" }, "Pagar £1,275.50"],
+    [{ prefix: "£", suffix: "", code: "£" }, "Pagar £1,275.50"],
+    [{ prefix: "€", suffix: "EUR", code: "EUR", locale: "fr-FR" }, "Pagar 1,275.50€"],
+  ])("conserva el precio y la moneda legacy sin crédito (%j)", async (currency, cta) => {
+    const studioCurrency = currency.code === "EUR" ? currency : null;
+    useCartStore.setState({ lines: [{ ...paidLine, price: 1275.5 }] });
+    renderCheckout(mockClient({
+      getCheckoutConfig: async () => checkoutConfig({
+        currency,
+        storeCreditCurrency: studioCurrency,
+        canRedeemStoreCredit: true,
+        storeCreditBalance: 200,
+      }),
+    }), "fr");
+    const payButton = await screen.findByRole<HTMLButtonElement>("button", { name: cta });
+    await waitFor(() => expect(payButton.disabled).toBe(false));
+    const props: GafaPayWidgetProps = mocks.mountGafaPayWidget.mock.lastCall![3];
+    expect(props.order.currency).toBe(currency.code);
+    const checkbox = screen.queryByRole<HTMLInputElement>("checkbox", { name: /crédit boutique/i });
+    if (studioCurrency) expect(checkbox?.checked).toBe(false);
+    else expect(checkbox).toBeNull();
+  });
+
   it("oculta el crédito si la marca y el formulario no indican la moneda", async () => {
     useCartStore.setState({ lines: [paidLine] });
     renderCheckout(mockClient({
@@ -419,7 +458,7 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
         canRedeemStoreCredit: true, storeCreditBalance: 300, currency: { prefix: "$", suffix: "", code: "" },
       }),
     }));
-    await screen.findByRole("button", { name: "Pagar 275" });
+    await screen.findByRole("button", { name: "Pagar $275" });
     expect(screen.queryByRole("checkbox", { name: "Usar mi crédito en tienda" })).toBeNull();
   });
 
@@ -462,12 +501,12 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
     expect(client.reservatePurchase).toHaveBeenCalledOnce();
     const reference = vi.mocked(client.reservatePurchase!).mock.calls[0][0].purchaseAttemptReference;
     expect(reference).toBeTruthy();
-    expect(screen.getByText(new RegExp(`referencia ${reference}`))).toBeTruthy();
+    expect(screen.getByText(new RegExp(`referencia ${reference}`, "i"))).toBeTruthy();
 
     fireEvent.click(checkPurchase);
     await waitFor(() => expect(listUserPurchases).toHaveBeenCalledTimes(3));
     expect(client.reservatePurchase).toHaveBeenCalledOnce();
-    expect(screen.getByText(new RegExp(`referencia ${reference}`))).toBeTruthy();
+    expect(screen.getByText(new RegExp(`referencia ${reference}`, "i"))).toBeTruthy();
   });
 
   it("muestra el total del servidor y bloquea la confirmación si el preview difiere", async () => {

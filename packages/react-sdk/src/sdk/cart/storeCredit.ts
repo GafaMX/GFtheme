@@ -32,6 +32,31 @@ export function adjustStoreCredit(requested: number, total: number, minimum: num
   return Math.max(0, roundMoney(total - minimum));
 }
 
+export function splitEnrollmentStoreCredit(
+  requested: number,
+  membershipTotal: number,
+  enrollmentTotal: number,
+  minimum: number,
+): { membership: number; enrollment: number } {
+  if (requested >= roundMoney(membershipTotal + enrollmentTotal)) {
+    return { membership: membershipTotal, enrollment: enrollmentTotal };
+  }
+  if (requested >= enrollmentTotal) {
+    if (membershipTotal > 0 && membershipTotal < minimum) return { membership: 0, enrollment: 0 };
+    return {
+      membership: adjustStoreCredit(roundMoney(requested - enrollmentTotal), membershipTotal, minimum),
+      enrollment: enrollmentTotal,
+    };
+  }
+  // A card charge for enrollment depends on the first payment saving the card.
+  if (enrollmentTotal < minimum || membershipTotal <= 0 || membershipTotal < minimum) {
+    return { membership: 0, enrollment: 0 };
+  }
+  const enrollment = Math.min(requested, roundMoney(enrollmentTotal - minimum));
+  const membership = Math.min(roundMoney(requested - enrollment), roundMoney(membershipTotal - minimum));
+  return { membership, enrollment };
+}
+
 export function storeCreditNumberFormat(currency: MoneyCurrency, language?: string) {
   const options = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
   try {
@@ -45,26 +70,31 @@ export function formatStoreCreditMoney(
   amount: number,
   currency: MoneyCurrency,
   formatter: Intl.NumberFormat,
-  fixedDecimals = true,
 ) {
-  const number = !fixedDecimals && Number.isInteger(amount)
-    ? formatter.formatToParts(amount).filter(({ type }) => type !== "decimal" && type !== "fraction")
-        .map(({ value }) => value).join("")
-    : formatter.format(amount);
+  const number = formatter.format(amount);
   return currencySymbolGoesAfter(currency.prefix, currency.code)
     ? `${number}${currency.prefix}`
     : `${currency.prefix}${number}`;
 }
 
-export function parseStoreCredit(value: string): number | undefined {
-  const text = value.trim().replace(/[\s\u00a0\u202f]/g, "");
+export function parseStoreCredit(value: string, formatter: Intl.NumberFormat): {
+  amount: number;
+  display?: string;
+} | undefined {
+  const text = value.trim().replace(/\s/g, "");
   if (!/^(?:\d+(?:[.,]\d{3})*[.,]?\d{0,2}|[.,]\d{1,2})$/.test(text)) return undefined;
   const decimal = Math.max(text.lastIndexOf(","), text.lastIndexOf("."));
   const fraction = text.slice(decimal + 1);
-  const amount = decimal < 0 || fraction.length === 3
+  const singleSeparator = /^\d+([.,])\d{3}$/.exec(text);
+  const grouping = singleSeparator && formatter.formatToParts(1234567).find((part) => part.type === "group")?.value;
+  const roundedDecimal = Boolean(singleSeparator && singleSeparator[1] !== grouping);
+  const amount = decimal < 0 || (fraction.length === 3 && !roundedDecimal)
     ? Number(text.replace(/[.,]/g, ""))
     : Number(`${text.slice(0, decimal).replace(/[.,]/g, "")}.${fraction}`);
-  return Number.isFinite(amount) ? amount : undefined;
+  if (!Number.isFinite(amount)) return undefined;
+  if (!roundedDecimal) return { amount };
+  const rounded = roundMoney(amount);
+  return { amount: rounded, display: formatter.format(rounded) };
 }
 
 const copy = {
@@ -77,7 +107,8 @@ const copy = {
     belowMinimum: (amount: string) => `El pago con tarjeta requiere un mínimo de ${amount}.`,
     directPayment: "Elige otro método de pago para usar tu crédito en tienda.",
     checkPurchase: "Revisar compra",
-    pendingPurchase: (reference: string) => `Tu compra está por confirmar. Consulta al estudio con la referencia ${reference}.`,
+    pendingPurchase: (reference: string) => `No pudimos confirmar tu compra. Revisa tu historial de compras o contacta al estudio antes de intentarlo de nuevo. Referencia ${reference}.`,
+    chargedNotRegistered: (reference: string) => `El cargo a tu tarjeta se realizó. Contacta al estudio con la referencia ${reference} para que complete el registro de tu compra.`,
     available: "Disponible",
     empty: "Aún no tienes crédito a favor…",
     payWithCard: (amount: string) => `Pagas ${amount} con tarjeta`,
@@ -103,7 +134,8 @@ const copy = {
     belowMinimum: (amount: string) => `Card payments require a minimum of ${amount}.`,
     directPayment: "Choose another payment method to use your store credit.",
     checkPurchase: "Check purchase",
-    pendingPurchase: (reference: string) => `Your purchase is awaiting confirmation. Contact the studio with reference ${reference}.`,
+    pendingPurchase: (reference: string) => `We couldn’t confirm your purchase. Check your purchase history or contact the studio before trying again. Reference ${reference}.`,
+    chargedNotRegistered: (reference: string) => `Your card was charged. Contact the studio with reference ${reference} so they can finish registering your purchase.`,
     available: "Available",
     empty: "You don’t have any store credit yet…",
     payWithCard: (amount: string) => `Pay ${amount} by card`,
@@ -129,7 +161,8 @@ const copy = {
     belowMinimum: (amount: string) => `Le paiement par carte exige un minimum de ${amount}.`,
     directPayment: "Choisissez un autre moyen de paiement pour utiliser votre crédit boutique.",
     checkPurchase: "Vérifier la commande",
-    pendingPurchase: (reference: string) => `Votre commande est en attente de confirmation. Contactez le studio avec la référence ${reference}.`,
+    pendingPurchase: (reference: string) => `Nous n’avons pas pu confirmer votre achat. Consultez votre historique d’achats ou contactez le studio avant de réessayer. Référence ${reference}.`,
+    chargedNotRegistered: (reference: string) => `Votre carte a été débitée. Communiquez la référence ${reference} au studio pour qu’il finalise l’enregistrement de votre achat.`,
     available: "Disponible",
     empty: "Vous n’avez pas encore de crédit boutique…",
     payWithCard: (amount: string) => `Vous payez ${amount} par carte`,

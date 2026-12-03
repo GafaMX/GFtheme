@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adjustStoreCredit, maxStoreCredit, minimumCardCharge, parseStoreCredit } from "./storeCredit";
+import { adjustStoreCredit, maxStoreCredit, minimumCardCharge, parseStoreCredit, splitEnrollmentStoreCredit } from "./storeCredit";
 
 describe("minimum card charge for store credit", () => {
   it.each([
@@ -34,6 +34,19 @@ describe("minimum card charge for store credit", () => {
   });
 });
 
+describe("allocating credit to separate enrollment and membership purchases", () => {
+  it.each([
+    [25, 85, 30, 10, { membership: 5, enrollment: 20 }],
+    [110, 85, 30, 10, { membership: 75, enrollment: 30 }],
+    [115, 85, 30, 10, { membership: 85, enrollment: 30 }],
+    [4, 85, 5, 10, { membership: 0, enrollment: 0 }],
+    [7, 85, 5, 10, { membership: 2, enrollment: 5 }],
+    [6, 5, 5, 10, { membership: 0, enrollment: 0 }],
+  ])("allocates %s against membership %s and enrollment %s with minimum %s", (requested, membership, enrollment, minimum, split) => {
+    expect(splitEnrollmentStoreCredit(requested, membership, enrollment, minimum)).toEqual(split);
+  });
+});
+
 describe("store credit input", () => {
   it.each([
     ["1,234.56", 1234.56],
@@ -47,6 +60,22 @@ describe("store credit input", () => {
     ["-2", undefined],
     ["text", undefined],
   ])("reads %j as %s", (input, parsed) => {
-    expect(parseStoreCredit(input)).toBe(parsed);
+    expect(parseStoreCredit(input, new Intl.NumberFormat("en-US"))?.amount).toBe(parsed);
   });
+
+  it.each([
+    ["es-MX", "1,500", 1500, undefined],
+    ["es-MX", "1.500", 1.5, "1.50"],
+    ["es-ES", "1.500", 1500, undefined],
+    ["es-ES", "1,500", 1.5, "1,50"],
+    ["en-US", "1,500", 1500, undefined],
+    ["en-US", "1.509", 1.51, "1.51"],
+    ["fr-FR", "1\u202f500", 1500, undefined],
+    ["fr-FR", "1,500", 1.5, "1,50"],
+    ["fr-FR", "1.500", 1.5, "1,50"],
+  ])("resolves %s input %j and shows the parsed decimal when needed", (locale, input, amount, display) => {
+    const formatter = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    expect(parseStoreCredit(input, formatter)).toEqual({ amount, display });
+  });
+
 });

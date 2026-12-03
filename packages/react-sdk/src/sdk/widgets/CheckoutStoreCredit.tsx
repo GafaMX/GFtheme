@@ -94,10 +94,11 @@ export function CheckoutStoreCredit({
               value={requested === amount && draft !== null ? draft : formatter.format(amount)}
               onChange={(event) => {
                 const value = event.target.value;
-                const next = /^[.,]$/.test(value) ? 0 : parseStoreCredit(value);
+                const parsed = parseStoreCredit(value, formatter);
+                const next = /^[.,]$/.test(value) ? 0 : parsed?.amount;
                 const aboveMax = next !== undefined && next > max;
                 // Keep an empty/zero draft editable, and remove invalid text immediately.
-                setDraft(aboveMax || (next === undefined && value !== "") ? null : value);
+                setDraft(aboveMax || (next === undefined && value !== "") ? null : parsed?.display ?? value);
                 setShowMax(aboveMax);
                 onChange(aboveMax ? max : next ?? 0);
               }}

@@ -93,6 +93,14 @@ const legacyThemeSchema = z
   .passthrough()
   .optional();
 
+const minimumCardChargeOption = z.unknown().optional().transform((value) => {
+  if (value === undefined) return undefined;
+  const amount = typeof value === "string" && value.trim() ? Number(value) : value;
+  if (typeof amount === "number" && Number.isFinite(amount) && amount >= 0) return amount;
+  console.warn("[gafa-sdk] Ignoring an invalid MINIMUM_CARD_CHARGE. Enter a non-negative number.");
+  return undefined;
+});
+
 export const sdkConfigSchema = z
   .object({
     apiBaseUrl: z.string().optional(),
@@ -117,7 +125,7 @@ export const sdkConfigSchema = z
     environment: z.string().optional(),
     /** Script de GafaPayFront (Stripe/PayPal). Default: el del entorno. */
     gafaPayFrontUrl: z.string().optional(),
-    minimumCardCharge: z.number().nonnegative().optional(),
+    minimumCardCharge: minimumCardChargeOption,
     /**
      * SDK Hub (ingest + admin). Default del entorno: hub.buq.partners.
      * Nunca es GAFA_FIT_URL. Local: http://127.0.0.1:8787
@@ -206,7 +214,7 @@ const legacyOptionsSchema = z
     CAPTCHA_SECRET_KEY: z.string().optional(),
     BUQ_ENV: z.string().optional(),
     GAFAPAY_FRONT_URL: z.string().optional(),
-    MINIMUM_CARD_CHARGE: z.number().nonnegative().optional(),
+    MINIMUM_CARD_CHARGE: minimumCardChargeOption,
     HUB_URL: z.string().optional(),
     ANALYTICS: z.union([z.boolean(), z.string()]).optional(),
     SHOW_MEMBERSHIP_OPTIONS: z.union([z.boolean(), z.string(), z.number()]).optional(),

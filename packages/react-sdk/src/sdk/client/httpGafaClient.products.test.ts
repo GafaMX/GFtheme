@@ -112,8 +112,36 @@ describe("getCheckoutConfig store tab", () => {
     expect(config).toMatchObject({
       canRedeemStoreCredit: true,
       storeCreditBalance: 72.35,
-      currency: { prefix: "Q", suffix: "GTQ", code: "GTQ", locale: "es-GT" },
+      currency: { prefix: "Q", suffix: "GTQ", code: "GTQ" },
+      storeCreditCurrency: { prefix: "Q", suffix: "GTQ", code: "GTQ", locale: "es-GT" },
     });
+  });
+
+  it.each([
+    [null, { prefix: "$", suffix: "MXN", code: "MXN" }],
+    [{ prefijo: "£" }, { prefix: "£", suffix: "", code: "MXN" }],
+  ])("con moneda ausente o sin código conserva la moneda legada y no habilita el canje (%j)", async (rawCurrency, legacyCurrency) => {
+    writeStoredToken("tok-test");
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("create-form-template")) {
+        return new Response(
+          `<div class="CreateReservationFancy--urlReservation">/reservate</div>
+           <div class="CreateReservationFancy--canRedeemStoreCredit">1</div>
+           <div class="CreateReservationFancy--currency">${JSON.stringify(rawCurrency)}</div>`,
+          { headers: { "Content-Type": "text/html" } },
+        );
+      }
+      if (url.includes("/api/brand")) {
+        return jsonResponse({ data: [{ id: 1, name: "Fitspin", slug: "fitspin", currency: rawCurrency }] });
+      }
+      return jsonResponse({ id: 4412, name: "Ana" });
+    }));
+    const http = client();
+    const [brand] = await http.listBrands();
+    expect(brand.currency).toEqual(rawCurrency ? legacyCurrency : undefined);
+    const config = await http.getCheckoutConfig?.({ brandSlug: "fitspin", locationSlug: "fitspin-lomas" });
+    expect(config).toMatchObject({ currency: legacyCurrency, storeCreditCurrency: null });
   });
 
   it("con clase no manda default_store_tab", async () => {
