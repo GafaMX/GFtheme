@@ -236,7 +236,8 @@ const AUTH_COPY: Record<AuthStage, { title: string; description: string }> = {
 const PAYMENT_ALREADY_SUBMITTED = "GafaPay payment data was already submitted";
 
 type PurchasePart = "purchase" | "membership" | "enrollment";
-type PurchaseRecovery = "confirmed" | "registered-part" | "unconfirmed";
+// "not-found": the history was read against a valid baseline and has no matching purchase.
+type PurchaseRecovery = "confirmed" | "registered-part" | "unconfirmed" | "not-found";
 type PaymentAttempt = {
   key: string;
   reference: string;
@@ -428,6 +429,7 @@ export function CheckoutModal({
           (purchase.items?.length ?? 1) === 1 && itemMatches &&
           /^(paid|pagada|pagado|completada|completed|complete|success)$/i.test(purchase.status ?? "");
       }).map((purchase) => [purchase.id, purchase]));
+      if (matches.size === 0) return "not-found";
       if (matches.size !== 1) return "unconfirmed";
       if (part === "membership" || reservation || linkedReservationId) return "registered-part";
       await finishHostedPurchase({ purchaseId: part === "purchase" ? matches.keys().next().value : undefined });
@@ -447,7 +449,7 @@ export function CheckoutModal({
     if (outcome === "confirmed") return;
     const reference = purchaseDiagnosticReference(attempt, part);
     setPendingPurchase({ part, reference, charged: cardCharged });
-    if (cardCharged && outcome === "unconfirmed" && report) reportCheckoutChargedNotRegistered(reference, part);
+    if (cardCharged && (outcome === "unconfirmed" || outcome === "not-found") && report) reportCheckoutChargedNotRegistered(reference, part);
   }
 
   function settleUnconfirmedPayment(): boolean {
@@ -459,6 +461,30 @@ export function CheckoutModal({
     void checkPurchase(attempt, splitEnrollment ? "membership" : "purchase", false)
       .finally(() => setPaying(false));
     return true;
+  }
+
+  // GafaPay reported an error after Pagar. Check the history once: a paid purchase
+  // goes to the thank-you screen, a clean history is a plain decline (toast, retry).
+  // Returns true when the error was already settled here.
+  async function settleGatewayError(): Promise<boolean> {
+    const attempt = paymentAttemptRef.current;
+    if (!attempt?.confirm) return Boolean(attempt?.settlementStarted);
+    attempt.settlementStarted = true;
+    attempt.confirm = undefined;
+    setPaying(true);
+    const part = splitEnrollment ? "membership" : "purchase";
+    try {
+      const outcome = await attempt.recover(part);
+      if (outcome === "confirmed") return true;
+      if (outcome === "not-found") {
+        paymentAttemptRef.current = null;
+        return false;
+      }
+      setPendingPurchase({ part, reference: purchaseDiagnosticReference(attempt, part), charged: false });
+      return true;
+    } finally {
+      setPaying(false);
+    }
   }
 
   const hostedAbortRef = useRef<AbortController | null>(null);
@@ -2419,7 +2445,7 @@ export function CheckoutModal({
                       releaseHostedWait(true);
                       return;
                     }
-                    if (settleUnconfirmedPayment()) return;
+                    if (await settleGatewayError()) return;
                     paypalFlowRef.current = false;
                     if (paypalHoldTimerRef.current) {
                       window.clearTimeout(paypalHoldTimerRef.current);

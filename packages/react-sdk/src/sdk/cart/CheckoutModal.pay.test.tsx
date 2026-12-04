@@ -197,16 +197,75 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
     expect(listUserPurchases).toHaveBeenCalledTimes(2);
   });
 
-  it("no recupera una compra previa ni pendiente", async () => {
+  it("tarjeta rechazada sin compra nueva: toast, Pagar activo y sin aviso de revisión", async () => {
     const old = { id: 7, name: cartLine.name, total: cartLine.price, status: "Pagada", createdAt: new Date().toISOString() };
     const client = mockClient({ listUserPurchases: vi.fn().mockResolvedValueOnce([old]).mockResolvedValue([old, { ...old, id: 8, status: "Pendiente" }]) });
     renderPay(client);
     await waitUntilPayReady();
-    window._handleStripePayment = async () => { lastProps?.onGafaPayErrAction({ message: "Error al cobrar" }); };
+    window._handleStripePayment = async () => {
+      lastProps?.onStartPayAction();
+      lastProps?.onGafaPayErrAction({ message: "Ocurrió un error al completar el pago con Stripe. ERROR-05: Your card was declined." });
+    };
+    fireEvent.click(payButton());
+    await waitFor(() => {
+      expect(document.querySelector(".gafa-toast")?.textContent).toMatch(/tarjeta fue rechazada/i);
+    });
+    await waitFor(() => expect(payButton().disabled).toBe(false));
+    expect(document.body.textContent ?? "").not.toMatch(/No pudimos confirmar tu compra/);
+    expect(screen.queryByRole("button", { name: "Ver historial de compras" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Revisar compra" })).toBeNull();
+    expect(screen.queryByText(/gracias por tu compra/i)).toBeNull();
+    expect(client.reservatePurchase).not.toHaveBeenCalled();
+  });
+
+  it("tras un rechazo se puede reintentar con otra tarjeta y registra una sola compra", async () => {
+    const client = mockClient();
+    renderPay(client);
+    await waitUntilPayReady();
+    window._handleStripePayment = async () => {
+      lastProps?.onStartPayAction();
+      lastProps?.onGafaPayErrAction({ message: "Ocurrió un error al completar el pago con Stripe. ERROR-05: Your card was declined." });
+    };
+    fireEvent.click(payButton());
+    await waitFor(() => expect(document.querySelector(".gafa-toast")).toBeTruthy());
+    await waitFor(() => expect(payButton().disabled).toBe(false));
+
+    window._handleStripePayment = async () => {
+      lastProps?.onStartPayAction();
+      lastProps?.onGafaPaySuccessAction({ message: { stripeToken: "tok_visa" } });
+    };
+    fireEvent.click(payButton());
+    await waitFor(() => expect(screen.getByText(/gracias por tu compra/i)).toBeTruthy());
+    expect(client.reservatePurchase).toHaveBeenCalledTimes(1);
+  });
+
+  it("si el historial no se puede leer tras un error de GafaPay, mantiene el aviso de revisión", async () => {
+    const listUserPurchases = vi.fn().mockResolvedValueOnce([]).mockRejectedValue(new Error("Failed to fetch"));
+    const client = mockClient({ listUserPurchases });
+    renderPay(client);
+    await waitUntilPayReady();
+    window._handleStripePayment = async () => {
+      lastProps?.onStartPayAction();
+      lastProps?.onGafaPayErrAction({ message: "Error al cobrar" });
+    };
     fireEvent.click(payButton());
     await screen.findByRole("button", { name: "Ver historial de compras" });
-    expect(screen.queryByText(/gracias por tu compra/i)).toBeNull();
-    expect(screen.getByRole("button", { name: "Cerrar", exact: true })).toBeTruthy();
+    expect(document.body.textContent ?? "").toMatch(/No pudimos confirmar tu compra/);
+    expect(client.reservatePurchase).not.toHaveBeenCalled();
+  });
+
+  it("si no hubo lectura previa del historial, un error de GafaPay mantiene el aviso de revisión", async () => {
+    const listUserPurchases = vi.fn().mockRejectedValueOnce(new Error("Failed to fetch")).mockResolvedValue([]);
+    const client = mockClient({ listUserPurchases });
+    renderPay(client);
+    await waitUntilPayReady();
+    window._handleStripePayment = async () => {
+      lastProps?.onStartPayAction();
+      lastProps?.onGafaPayErrAction({ message: "Error al cobrar" });
+    };
+    fireEvent.click(payButton());
+    await screen.findByRole("button", { name: "Ver historial de compras" });
+    expect(screen.queryByRole("button", { name: /^pagar/i })).toBeNull();
   });
 
   it("conserva el descuento del único POST aunque expire la respuesta", async () => {
