@@ -13,7 +13,7 @@ export type PurchaseButtonWidgetProps = {
   defaultStoreTab?: string | null;
   noLoading?: boolean;
   /** Abre el checkout nativo (ya no el Fancy v1). */
-  onOpenCheckout?: (opener: HTMLButtonElement) => void;
+  onOpenCheckout?: () => void;
 };
 
 export function PurchaseButtonWidget({
@@ -38,7 +38,7 @@ export function PurchaseButtonWidget({
       title="Boton de compra"
       description="Abre el checkout para un paquete, membresia, producto o la tienda general."
     >
-      <button className="gafa-sdk-button" type="button" disabled={!canBuy} onClick={(event) => onOpenCheckout?.(event.currentTarget)}>
+      <button className="gafa-sdk-button" type="button" disabled={!canBuy} onClick={() => onOpenCheckout?.()}>
         Comprar {label}
       </button>
     </WidgetShell>

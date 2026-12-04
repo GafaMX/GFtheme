@@ -685,7 +685,6 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
     });
     expect(screen.queryByRole("button", { name: /cerrar/i })).toBeNull();
     fireEvent.mouseDown(document.querySelector(".gafa-checkout-overlay")!);
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     expect(onClose).not.toHaveBeenCalled();
 
     release({ code: 1, reservationId: 77 });

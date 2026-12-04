@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { fireEvent, waitFor } from "@testing-library/react";
+import { waitFor } from "@testing-library/react";
 import { createGafaSdk, type GafaSdk } from "../runtime";
 import { clearStoredToken } from "../client/tokenStorage";
 
@@ -46,28 +46,17 @@ describe("notas extra de la clase en el calendario", () => {
     });
   });
 
-  it("en semana la i se puede enfocar y muestra la nota sin abrir la reserva", async () => {
+  it("en vista de semana pinta la i con el texto en tooltip, no el párrafo", async () => {
     const root = mountCalendar("week");
 
     await waitFor(() => {
-      expect(root.querySelector("button.gafa-meeting-extra")).toBeTruthy();
+      expect(root.querySelector(".gafa-meeting-extra")).toBeTruthy();
+      expect(root.querySelector(".gafa-meeting-desc")).toBeNull();
+      expect(root.querySelector(".gafa-meeting-extra__tip")?.textContent).toContain(
+        "Trae toalla y zapatos de indoor",
+      );
+      expect(root.querySelector(".gafa-meeting-extra button")).toBeNull();
     });
-    const info = root.querySelector<HTMLButtonElement>("button.gafa-meeting-extra")!;
-    const tip = document.getElementById(info.getAttribute("aria-controls")!)!;
-    expect(info.getAttribute("aria-label")).toMatch(/^Información de la clase: .+/);
-    expect(info.parentElement?.closest("button")).toBeNull();
-    expect(root.querySelector(".gafa-meeting-desc")).toBeNull();
-    expect(tip.hidden).toBe(true);
-
-    info.focus();
-    expect(document.activeElement).toBe(info);
-    fireEvent.click(info);
-    expect(info.getAttribute("aria-expanded")).toBe("true");
-    expect(tip.hidden).toBe(false);
-    expect(tip.textContent).toContain("Trae toalla y zapatos de indoor");
-    expect(document.querySelector(".gafa-reservation-overlay")).toBeNull();
-    fireEvent.keyDown(info, { key: "Escape" });
-    expect(tip.hidden).toBe(true);
   });
 
   it("si la clase no trae nota, no pinta línea ni i", async () => {

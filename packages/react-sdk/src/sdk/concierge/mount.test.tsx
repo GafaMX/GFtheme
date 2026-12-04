@@ -31,7 +31,6 @@ describe("sdk.concierge.mount", () => {
       return node!;
     });
     expect(bar.className).toContain("gafa-concierge-bar");
-    expect(document.body.lastElementChild?.className).toBe("gafa-concierge-scroll-offset");
     const inner = bar.querySelector<HTMLElement>(".gafa-concierge-bar-inner");
     const cta = bar.querySelector<HTMLElement>("[data-gafa-concierge-cta]");
     expect(inner).toBeTruthy();
@@ -48,26 +47,6 @@ describe("sdk.concierge.mount", () => {
     });
     expect(Array.from(document.querySelectorAll("button")).some((button) => button.textContent?.trim() === "Cerrar")).toBe(true);
     handle.close();
-  });
-
-  it("reserva espacio al final del contenedor que hace scroll y lo libera al desmontar", async () => {
-    const scroller = document.createElement("section");
-    scroller.style.overflowY = "auto";
-    const container = scroller.appendChild(document.createElement("div"));
-    scroller.appendChild(document.createElement("article"));
-    document.body.append(scroller);
-
-    const handle = boot().concierge.mount({ config: DEMO_CONCIERGE_CONFIG, container, collapsedByDefault: true });
-    await waitFor(() => {
-      expect(scroller.lastElementChild?.className).toBe("gafa-concierge-scroll-offset");
-    });
-    expect(scroller.lastElementChild?.getAttribute("aria-hidden")).toBe("true");
-    scroller.appendChild(document.createElement("article"));
-    await waitFor(() => {
-      expect(scroller.lastElementChild?.className).toBe("gafa-concierge-scroll-offset");
-    });
-    handle.destroy();
-    expect(scroller.querySelector(".gafa-concierge-scroll-offset")).toBeNull();
   });
 
   it("personaliza el saludo sin pegar el nombre al final", async () => {

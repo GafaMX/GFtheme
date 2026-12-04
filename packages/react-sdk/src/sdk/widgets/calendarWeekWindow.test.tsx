@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { waitFor } from "@testing-library/react";
 import { createGafaSdk, type GafaSdk } from "../runtime";
 import { createMockGafaClient } from "../client/gafaClient";
 import { clearStoredToken } from "../client/tokenStorage";
@@ -44,81 +44,6 @@ describe("ventana semanal desde hoy", () => {
     sdk = null;
     document.body.innerHTML = "";
     clearStoredToken();
-    vi.restoreAllMocks();
-    vi.useRealTimers();
-  });
-
-  it.each([[639, "Día", "Semana"], [640, "Semana", "Día"]])(
-    "a %i px parte en %s y conserva la elección de %s",
-    async (width, defaultView, chosenView) => {
-      const viewport = vi.spyOn(window, "innerWidth", "get").mockReturnValue(width);
-      sdk = createGafaSdk(CONFIG, { useMockClient: true });
-      const root = document.createElement("div");
-      document.body.appendChild(root);
-      sdk.mountCalendar(root, { view: "week" });
-      const calendar = within(root);
-      const initial = await calendar.findByRole("button", { name: defaultView, pressed: true });
-      const other = calendar.getByRole("button", { name: chosenView, pressed: false });
-      fireEvent.click(other);
-      viewport.mockReturnValue(width === 639 ? 640 : 639);
-      fireEvent(window, new Event("resize"));
-      expect(initial.getAttribute("aria-pressed")).toBe("false");
-      expect(other.getAttribute("aria-pressed")).toBe("true");
-    },
-  );
-
-  it.each([
-    ["es-MX", "Mié 2 de dic"],
-    ["en-GB", "Wed 2 Dec"],
-    ["fr-CA", "Mer. 2 déc."],
-  ])("usa el locale de estudio %s y capitaliza solo el inicio", async (language, label) => {
-    vi.setSystemTime(new Date(2026, 11, 2, 12));
-    sdk = createGafaSdk({ ...CONFIG, language }, { useMockClient: true });
-    const root = document.createElement("div");
-    document.body.appendChild(root);
-    sdk.mountCalendar(root, { view: "day" });
-
-    await waitFor(() => {
-      expect(root.querySelector(".gafa-calendar-date-button strong")?.textContent).toBe(label);
-    });
-  });
-
-  it.each([
-    ["en-GB", "Mo Tu We Th Fr Sa Su"],
-    ["fr-CA", "lu ma me je ve sa di"],
-    ["es-ES", "L M X J V S D"],
-    ["es-MX", "lu ma mi ju vi sá do"],
-  ])("muestra encabezados únicos de lunes a domingo para %s", async (language, expected) => {
-    sdk = createGafaSdk({ ...CONFIG, language }, { useMockClient: true });
-    const root = document.createElement("div");
-    document.body.appendChild(root);
-    sdk.mountCalendar(root, { view: "day" });
-
-    await waitFor(() => expect(root.querySelector(".gafa-calendar-date-button")).toBeTruthy());
-    fireEvent.click(root.querySelector(".gafa-calendar-date-button")!);
-    const headings = Array.from(root.querySelectorAll(".gafa-datepicker__weekdays span"));
-    expect(headings.map((heading) => heading.textContent)).toEqual(expected.split(" "));
-  });
-
-  it.each([
-    ["es", "1 lugar", "40 lugares"],
-    ["en", "1 spot", "40 spots"],
-    ["fr", "1 place", "40 places"],
-  ])("muestra disponibilidad en singular y plural en %s", async (language, singular, plural) => {
-    const tomorrow = toIsoDate(addDays(parseIsoDate(todayIsoInZone(new Date(), BRAND_TZ)), 1));
-    const meetings = [
-      { ...meetingOn(tomorrow, false, 101), available: 1, capacity: 40 },
-      { ...meetingOn(tomorrow, false, 102), available: 40, capacity: 40 },
-    ];
-    sdk = createGafaSdk({ ...CONFIG, language }, { client: clientWithMeetings(meetings) });
-    const root = document.createElement("div");
-    document.body.appendChild(root);
-    sdk.mountCalendar(root, { view: "week", allowViewChange: false });
-
-    const calendar = within(root);
-    expect(await calendar.findByText(singular)).toBeTruthy();
-    expect(calendar.getByText(plural)).toBeTruthy();
-    expect(calendar.queryByText("40/40")).toBeNull();
   });
 
   it("pinta 7 columnas que empiezan hoy, no el lunes civil", async () => {

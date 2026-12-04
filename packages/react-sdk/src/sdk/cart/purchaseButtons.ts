@@ -36,11 +36,11 @@ export type ReserveIntent = {
 
 export type PurchaseButtonsOptions = {
   /** Abre el checkout con el producto ya seleccionado. */
-  onPurchase: (intent: PurchaseIntent, opener: Element) => void;
+  onPurchase: (intent: PurchaseIntent) => void;
   /** Abre la reserva de una clase por id. */
   onReserve?: (intent: ReserveIntent) => void;
   /** Abre el checkout sin preseleccion (icono/boton de carrito). */
-  onOpenCart: (opener: Element) => void;
+  onOpenCart: () => void;
   /** Abre el popup de cuenta (login / perfil). */
   onOpenAccount?: () => void;
   root?: Document | Element;
@@ -133,7 +133,7 @@ export function bootstrapPurchaseButtons(options: PurchaseButtonsOptions): () =>
       const intent = readIntent(buyButton);
       if (intent) {
         event.preventDefault();
-        options.onPurchase(intent, buyButton);
+        options.onPurchase(intent);
         return;
       }
     }
@@ -151,7 +151,7 @@ export function bootstrapPurchaseButtons(options: PurchaseButtonsOptions): () =>
     const cartButton = target.closest(CART_SELECTOR);
     if (cartButton && (root === host || root.contains(cartButton))) {
       event.preventDefault();
-      options.onOpenCart(cartButton);
+      options.onOpenCart();
       return;
     }
 

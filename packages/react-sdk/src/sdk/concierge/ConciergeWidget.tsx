@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -9,7 +8,6 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowUpRight,
@@ -756,52 +754,10 @@ export function ConciergeCommandBar({
   scheme: "light" | "dark";
 }) {
   const [collapsed, setCollapsed] = useState(Boolean(collapsedByDefault));
-  const barRef = useRef<HTMLDivElement>(null);
-  const offsetRef = useRef<HTMLDivElement>(null);
-  const [scrollContainer, setScrollContainer] = useState<HTMLElement | null>(null);
   const routes = webview ? config.routes.webview : config.routes.web;
   const variables = conciergeSurfaceVars(scheme, config.theme.accent, config.theme.foreground);
-
-  useLayoutEffect(() => {
-    const bar = barRef.current;
-    if (!bar) return;
-    const syncOffset = () => {
-      if (typeof ResizeObserver !== "undefined" && !bar.offsetHeight) {
-        setScrollContainer(null);
-        return;
-      }
-      let container = bar.parentElement;
-      while (container && container !== document.body) {
-        if (/^(auto|scroll|overlay)$/.test(getComputedStyle(container).overflowY)) break;
-        container = container.parentElement;
-      }
-      setScrollContainer(container ?? document.body);
-    };
-
-    syncOffset();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(syncOffset);
-    observer.observe(bar);
-    return () => observer.disconnect();
-  }, []);
-
-  useLayoutEffect(() => {
-    const offset = offsetRef.current;
-    if (!scrollContainer || !offset) return;
-    // A host can append content after the Concierge mounts.
-    const observer = new MutationObserver(() => {
-      let next = offset.nextElementSibling;
-      while (next?.classList.contains("gafa-concierge-scroll-offset")) next = next.nextElementSibling;
-      if (next) scrollContainer.appendChild(offset);
-    });
-    observer.observe(scrollContainer, { childList: true });
-    return () => observer.disconnect();
-  }, [scrollContainer]);
-
   return (
-    <>
     <div
-      ref={barRef}
       className={`gafa-concierge gafa-concierge-bar${webview ? " is-webview" : ""}`}
       data-gafa-concierge-bar={config.id}
       data-color-scheme={scheme}
@@ -874,11 +830,6 @@ export function ConciergeCommandBar({
         )}
       </AnimatePresence>
     </div>
-    {scrollContainer ? createPortal(
-      <div ref={offsetRef} className={`gafa-concierge-scroll-offset${webview ? " is-webview" : ""}`} aria-hidden="true" />,
-      scrollContainer,
-    ) : null}
-    </>
   );
 }
 

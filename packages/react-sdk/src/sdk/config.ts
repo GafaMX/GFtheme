@@ -110,7 +110,6 @@ export const sdkConfigSchema = z
     captchaPublicKey: z.string().optional(),
     captchaSecretKey: z.string().optional(),
     language: z.string().optional().transform(parseSdkLang).pipe(z.enum(["es", "en", "fr"])),
-    locale: z.string().optional(),
     /**
      * Backend de Buq. Default production. `staging` = buq.com.mx (Stripe nuevo),
      * `development` = buq.technology. Tambien se puede poner solo `GAFA_FIT_URL`.
@@ -227,12 +226,10 @@ export type LegacyGfOptions = z.input<typeof legacyOptionsSchema>;
 
 export function parseGafaSdkConfig(input: unknown): GafaSdkConfig {
   const parsed = sdkConfigSchema.parse(input);
-  const languageTag = (input as GafaSdkConfigInput).language;
   const resolved = withBuqEnvironment(parsed);
   const captcha = resolveCaptchaKeys(parsed);
   return {
     ...parsed,
-    locale: parsed.locale ?? languageTag,
     ...captcha,
     environment: resolved.environment,
     apiBaseUrl: resolved.apiBaseUrl,
@@ -251,7 +248,6 @@ export function legacyOptionsToConfig(input: unknown): GafaSdkConfig {
   return parseGafaSdkConfig({
     apiBaseUrl: legacyOptions.GAFA_FIT_URL,
     language: legacyOptions.language,
-    locale: raw.locale,
     companyId: legacyOptions.COMPANY_ID,
     publicClientId: legacyOptions.API_CLIENT,
     clientSecret: legacyOptions.API_SECRET,
