@@ -52,7 +52,7 @@ import {
   resolveCrossSellItems,
 } from "../cart/crossSell";
 import { installStripeCardTheme } from "../payments/stripeCardStyle";
-import { humanizeCheckoutError } from "../payments/checkoutErrorMessage";
+import { humanizeCheckoutError, isClearPreChargeDecline } from "../payments/checkoutErrorMessage";
 import { showToast } from "../toast/toastStore";
 import { ToastHost } from "../toast/ToastHost";
 import { useGafaThemeOptional } from "../theme/theme";
@@ -122,6 +122,13 @@ import { CheckoutStoreCredit } from "./CheckoutStoreCredit";
  * al instante, el socio pica otra vez y salen ráfagas de compras Pendiente.
  */
 export const PAYPAL_CLOSE_HOLD_MS = 8_000;
+
+/**
+ * After an ambiguous GafaPay error (network, 5xx/HTML, parse, unknown) the charge may
+ * still be registering. Re-read the history for about 12 s before giving up.
+ * Mutable only so tests can shrink the wait.
+ */
+export const GATEWAY_ERROR_POLL = { intervalMs: 3_000, attempts: 4 };
 
 function stagingPayWarning(): string | null {
   if (typeof window === "undefined") return null;
@@ -236,8 +243,9 @@ const AUTH_COPY: Record<AuthStage, { title: string; description: string }> = {
 const PAYMENT_ALREADY_SUBMITTED = "GafaPay payment data was already submitted";
 
 type PurchasePart = "purchase" | "membership" | "enrollment";
-// "not-found": the history was read against a valid baseline and has no matching purchase.
-type PurchaseRecovery = "confirmed" | "registered-part" | "unconfirmed" | "not-found";
+// "not-found": the history was read against a valid baseline and has no new purchase.
+// "other-status": there is a new purchase since the baseline that is not a matching paid one.
+type PurchaseRecovery = "confirmed" | "registered-part" | "unconfirmed" | "not-found" | "other-status";
 type PaymentAttempt = {
   key: string;
   reference: string;
@@ -381,6 +389,8 @@ export function CheckoutModal({
   // no cobra; si solo faltan los términos, el botón sí responde.
   const [paymentReady, setPaymentReady] = useState(false);
   const [paying, setPaying] = useState(false);
+  /** Error ambiguo de GafaPay: releyendo el historial antes de decidir. */
+  const [confirmingPayment, setConfirmingPayment] = useState(false);
   /** Membresía: como v1, guardar tarjeta + renovar van ON y ocultos. */
   const [saveCard, setSaveCard] = useState(true);
   const [autoRenew, setAutoRenew] = useState(true);
@@ -418,6 +428,7 @@ export function CheckoutModal({
       const [line] = lines;
       const amount = part === "enrollment" ? roundMoney(enrollmentTotal - enrollmentCredit)
         : part === "membership" ? membershipExpectedTotal : expectedTotal;
+      const hasNewPurchase = purchases.some((purchase) => !before.has(purchase.id));
       const matches = new Map(purchases.filter((purchase) => {
         const created = purchase.createdAt ? new Date(purchase.createdAt.replace(" ", "T")).getTime() : NaN;
         const itemMatches = purchase.itemId == null
@@ -429,7 +440,7 @@ export function CheckoutModal({
           (purchase.items?.length ?? 1) === 1 && itemMatches &&
           /^(paid|pagada|pagado|completada|completed|complete|success)$/i.test(purchase.status ?? "");
       }).map((purchase) => [purchase.id, purchase]));
-      if (matches.size === 0) return "not-found";
+      if (matches.size === 0) return hasNewPurchase ? "other-status" : "not-found";
       if (matches.size !== 1) return "unconfirmed";
       if (part === "membership" || reservation || linkedReservationId) return "registered-part";
       await finishHostedPurchase({ purchaseId: part === "purchase" ? matches.keys().next().value : undefined });
@@ -449,7 +460,7 @@ export function CheckoutModal({
     if (outcome === "confirmed") return;
     const reference = purchaseDiagnosticReference(attempt, part);
     setPendingPurchase({ part, reference, charged: cardCharged });
-    if (cardCharged && (outcome === "unconfirmed" || outcome === "not-found") && report) reportCheckoutChargedNotRegistered(reference, part);
+    if (cardCharged && (outcome === "unconfirmed" || outcome === "not-found" || outcome === "other-status") && report) reportCheckoutChargedNotRegistered(reference, part);
   }
 
   function settleUnconfirmedPayment(): boolean {
@@ -463,26 +474,38 @@ export function CheckoutModal({
     return true;
   }
 
-  // GafaPay reported an error after Pagar. Check the history once: a paid purchase
-  // goes to the thank-you screen, a clean history is a plain decline (toast, retry).
+  // GafaPay reported an error after Pagar. Only a clear pre-charge decline AND a history
+  // with no new purchase of any status is a plain decline (toast, retry). A paid purchase
+  // goes to the thank-you screen. Anything ambiguous is re-read for a few seconds (the
+  // charge may still be registering) and otherwise keeps the "could not confirm" notice.
   // Returns true when the error was already settled here.
-  async function settleGatewayError(): Promise<boolean> {
+  async function settleGatewayError(message?: string): Promise<boolean> {
     const attempt = paymentAttemptRef.current;
     if (!attempt?.confirm) return Boolean(attempt?.settlementStarted);
     attempt.settlementStarted = true;
     attempt.confirm = undefined;
     setPaying(true);
     const part = splitEnrollment ? "membership" : "purchase";
+    const clearDecline = isClearPreChargeDecline(message);
     try {
-      const outcome = await attempt.recover(part);
+      let outcome = await attempt.recover(part);
       if (outcome === "confirmed") return true;
-      if (outcome === "not-found") {
+      if (clearDecline && outcome === "not-found") {
         paymentAttemptRef.current = null;
         return false;
+      }
+      if (!clearDecline) {
+        setConfirmingPayment(true);
+        for (let poll = 0; poll < GATEWAY_ERROR_POLL.attempts && outcome !== "registered-part"; poll += 1) {
+          await new Promise((resolve) => window.setTimeout(resolve, GATEWAY_ERROR_POLL.intervalMs));
+          outcome = await attempt.recover(part);
+          if (outcome === "confirmed") return true;
+        }
       }
       setPendingPurchase({ part, reference: purchaseDiagnosticReference(attempt, part), charged: false });
       return true;
     } finally {
+      setConfirmingPayment(false);
       setPaying(false);
     }
   }
@@ -2445,7 +2468,7 @@ export function CheckoutModal({
                       releaseHostedWait(true);
                       return;
                     }
-                    if (await settleGatewayError()) return;
+                    if (await settleGatewayError(message)) return;
                     paypalFlowRef.current = false;
                     if (paypalHoldTimerRef.current) {
                       window.clearTimeout(paypalHoldTimerRef.current);
@@ -2789,7 +2812,9 @@ export function CheckoutModal({
                     onClick={handlePayClick}
                   >
                     {paying
-                      ? selectedMethod?.slug === "recurrente"
+                      ? confirmingPayment
+                        ? creditCopy.confirmingPayment
+                        : selectedMethod?.slug === "recurrente"
                         ? "Esperando el pago…"
                         : selectedMethod?.slug === "paypal"
                           ? "Esperando PayPal…"
