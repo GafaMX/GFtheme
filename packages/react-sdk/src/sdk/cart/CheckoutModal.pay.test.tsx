@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CheckoutConfig, GafaClient, Meeting } from "../client/types";
 import type { GafaPayIsland, GafaPayWidgetProps } from "../payments/gafaPay";
-import { CheckoutModal, PAYPAL_CLOSE_HOLD_MS } from "../widgets/CheckoutModal";
+import { CheckoutModal, GATEWAY_ERROR_POLL, PAYPAL_CLOSE_HOLD_MS } from "../widgets/CheckoutModal";
 import { useCartStore, type CartLine } from "./cartStore";
 import { clearToasts } from "../toast/toastStore";
 import { resetToastHostForTests } from "../toast/ToastHost";
@@ -140,8 +140,10 @@ function renderPay(
 
 describe("CheckoutModal Stripe / GafaPay confirm", () => {
   let lastProps: GafaPayWidgetProps | undefined;
+  const defaultPoll = { ...GATEWAY_ERROR_POLL };
 
   beforeEach(() => {
+    GATEWAY_ERROR_POLL.intervalMs = 5;
     lastProps = undefined;
     useCartStore.setState({ lines: [cartLine], reservation: null });
     mocks.loadGafaPay.mockResolvedValue({
@@ -163,6 +165,7 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
   });
 
   afterEach(() => {
+    Object.assign(GATEWAY_ERROR_POLL, defaultPoll);
     cleanup();
     clearToasts();
     resetToastHostForTests();
@@ -197,9 +200,9 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
     expect(listUserPurchases).toHaveBeenCalledTimes(2);
   });
 
-  it("tarjeta rechazada sin compra nueva: toast, Pagar activo y sin aviso de revisión", async () => {
+  it("rechazo claro (ERROR-05) sin compra nueva: toast, Pagar activo y sin aviso de revisión", async () => {
     const old = { id: 7, name: cartLine.name, total: cartLine.price, status: "Pagada", createdAt: new Date().toISOString() };
-    const client = mockClient({ listUserPurchases: vi.fn().mockResolvedValueOnce([old]).mockResolvedValue([old, { ...old, id: 8, status: "Pendiente" }]) });
+    const client = mockClient({ listUserPurchases: vi.fn().mockResolvedValue([old]) });
     renderPay(client);
     await waitUntilPayReady();
     window._handleStripePayment = async () => {
@@ -216,6 +219,92 @@ describe("CheckoutModal Stripe / GafaPay confirm", () => {
     expect(screen.queryByRole("button", { name: "Revisar compra" })).toBeNull();
     expect(screen.queryByText(/gracias por tu compra/i)).toBeNull();
     expect(client.reservatePurchase).not.toHaveBeenCalled();
+  });
+
+  const paidAfter = (id = 99) => ({ id, name: cartLine.name, total: cartLine.price, status: "Pagada", createdAt: new Date().toISOString() });
+
+  async function failWith(message: string, client: GafaClient) {
+    renderPay(client);
+    await waitUntilPayReady();
+    window._handleStripePayment = async () => {
+      lastProps?.onStartPayAction();
+      lastProps?.onGafaPayErrAction({ message });
+    };
+    fireEvent.click(payButton());
+  }
+
+  it.each([
+    ["ERROR-07 con 'Your card was declined.'", "Ocurrió un error al completar el pago con Stripe. ERROR-07: Your card was declined."],
+    ["error de Stripe.js", "Your card number is incomplete."],
+  ])("rechazo claro (%s) sin compra nueva: toast y Pagar activo, sin releer el historial", async (_name, message) => {
+    const listUserPurchases = vi.fn().mockResolvedValue([]);
+    const client = mockClient({ listUserPurchases });
+    await failWith(message, client);
+    await waitFor(() => expect(document.querySelector(".gafa-toast")).toBeTruthy());
+    await waitFor(() => expect(payButton().disabled).toBe(false));
+    expect(document.body.textContent ?? "").not.toMatch(/No pudimos confirmar tu compra/);
+    expect(listUserPurchases).toHaveBeenCalledTimes(2);
+    expect(client.reservatePurchase).not.toHaveBeenCalled();
+  });
+
+  it("rechazo claro pero con una compra nueva Pendiente en el historial: aviso, no reintento", async () => {
+    const listUserPurchases = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([{ ...paidAfter(8), status: "Pendiente" }]);
+    const client = mockClient({ listUserPurchases });
+    await failWith("Ocurrió un error al completar el pago con Stripe. ERROR-05: Your card was declined.", client);
+    await screen.findByRole("button", { name: "Ver historial de compras" });
+    expect(document.body.textContent ?? "").toMatch(/No pudimos confirmar tu compra/);
+    expect(document.querySelector(".gafa-toast")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^pagar/i })).toBeNull();
+    expect(listUserPurchases).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["ERROR-07 con error de base de datos", "Ocurrió un error al completar el pago con Stripe. ERROR-07: SQLSTATE[HY000] [2002] Connection refused"],
+    ["Failed to fetch", "Failed to fetch"],
+    ["Load failed", "Load failed"],
+    ["504 HTML", "Unexpected token '<', \"<html><h\"... is not valid JSON"],
+  ])("error ambiguo (%s): relee el historial y sin compra muestra el aviso, no el toast de reintento", async (_name, message) => {
+    const listUserPurchases = vi.fn().mockResolvedValue([]);
+    const client = mockClient({ listUserPurchases });
+    await failWith(message, client);
+    await screen.findByRole("button", { name: "Ver historial de compras" });
+    expect(document.body.textContent ?? "").toMatch(/No pudimos confirmar tu compra/);
+    expect(document.querySelector(".gafa-toast")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^pagar/i })).toBeNull();
+    // 1 lectura base + 1 al fallar + GATEWAY_ERROR_POLL.attempts relecturas
+    expect(listUserPurchases).toHaveBeenCalledTimes(2 + GATEWAY_ERROR_POLL.attempts);
+    expect(client.reservatePurchase).not.toHaveBeenCalled();
+  });
+
+  it("error ambiguo: si la compra se registra tarde, la relectura la encuentra y va a gracias", async () => {
+    const listUserPurchases = vi.fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([paidAfter()]);
+    const client = mockClient({ listUserPurchases });
+    await failWith("Failed to fetch", client);
+    await waitFor(() => expect(screen.getByText(/orden #99/i)).toBeTruthy());
+    expect(document.body.textContent ?? "").not.toMatch(/No pudimos confirmar tu compra/);
+    expect(document.querySelector(".gafa-toast")).toBeNull();
+    expect(listUserPurchases).toHaveBeenCalledTimes(4);
+  });
+
+  it("error ambiguo: mientras relee muestra «Confirmando tu pago…» con Pagar desactivado", async () => {
+    GATEWAY_ERROR_POLL.intervalMs = 150;
+    const client = mockClient({ listUserPurchases: vi.fn().mockResolvedValue([]) });
+    await failWith("Load failed", client);
+    await waitFor(() => {
+      const button = screen.getByRole("button", { name: "Confirmando tu pago…" }) as HTMLButtonElement;
+      expect(button.disabled).toBe(true);
+    });
+    await screen.findByRole("button", { name: "Ver historial de compras" });
+  });
+
+  it("la espera de relectura es acotada: entre 10 y 15 s en producción", () => {
+    const total = defaultPoll.intervalMs * defaultPoll.attempts;
+    expect(total).toBeGreaterThanOrEqual(10_000);
+    expect(total).toBeLessThanOrEqual(15_000);
   });
 
   it("tras un rechazo se puede reintentar con otra tarjeta y registra una sola compra", async () => {
