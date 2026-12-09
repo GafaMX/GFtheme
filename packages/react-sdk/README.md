@@ -18,6 +18,16 @@ The first calendar implementation already loads brands, locations, services, sta
 
 Preselect a service with `?service=123` (id) or the v1 query `?filter_service=Pilates+Reformer` (name). The HTML default is `filter-bq-service-default` with the same id-or-name value. Location already works the same way via `?location=200`.
 
+## In-app browsers
+
+If an in-app browser or WebView blocks browser storage, the calendar and SDK can still load. The SDK keeps tokens, preferences, and other SDK state in memory for the current page. Reloading the page can require signing in again.
+
+The notice appears on pages with SDK widgets when the storage probe fails. With working storage, the loader only shows it if an Instagram or Facebook/Messenger browser still has no mounted widget after nine seconds. The notice uses the studio’s language and offers Chrome on Android or Safari instructions on iPhone and iPad.
+
+Closing the notice removes it from the page and sets the 24-hour first-party cookie `buq_aviso_navegador`. The SDK also records dismissal in session storage when available and remembers it on the current page. The notice sits above `.aw-tabs`, `[data-buq-dock]`, and fixed bottom navigation. Custom fixed docks can use `data-gafa-bottom-dock`.
+
+When buq-app or a studio app loads a URL shared with the public site, inject `window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true;` in that WebView alongside SSO. A document-start UserScript prevents the notice from appearing during startup. App-only pages can set `"disableOpenInBrowserBanner": true` in the `data-gf-options` or `data-gafa-options` JSON, add `data-buq-disable-open-in-browser-banner` to the embed script, or pass `disableOpenInBrowserBanner: true` to `createGafaSdk`.
+
 ## Programmatic usage
 
 ```ts

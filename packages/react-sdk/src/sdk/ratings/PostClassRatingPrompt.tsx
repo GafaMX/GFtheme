@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import type { GafaClient, UserReservation } from "../client/types";
+import { safeStorage } from "../storage/safeStorage";
 import { ClassRatingDialog } from "./ClassRatingDialog";
 import {
   classRatingIsComplete,
@@ -53,11 +54,7 @@ export function PostClassRatingPrompt({
 
   useEffect(() => {
     if (!target || dialogReservation || confirmation) return;
-    try {
-      if (sessionStorage.getItem(ratingPromptStorageKey(companyId, target.id))) setDismissed(true);
-    } catch {
-      // sessionStorage puede fallar en iframe / modo privado
-    }
+    if (safeStorage.getItem("session", ratingPromptStorageKey(companyId, target.id))) setDismissed(true);
   }, [companyId, target, dialogReservation, confirmation]);
 
   useEffect(() => {
@@ -71,11 +68,7 @@ export function PostClassRatingPrompt({
   if (!confirmation && !dialogReservation && (!target || waitingForRatings)) return null;
 
   function markSeen(reservationId: number) {
-    try {
-      sessionStorage.setItem(ratingPromptStorageKey(companyId, reservationId), "1");
-    } catch {
-      // sessionStorage puede fallar en iframe / modo privado
-    }
+    safeStorage.setItem("session", ratingPromptStorageKey(companyId, reservationId), "1");
   }
 
   function dismiss() {

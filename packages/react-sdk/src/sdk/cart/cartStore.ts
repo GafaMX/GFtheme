@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { safeStorage } from "../storage/safeStorage";
 import type { CartLineType } from "../client/types";
 import { clampPurchaseAmount, mergeCartRaw, purchaseAmountCap } from "./purchaseCap";
 
@@ -63,9 +64,8 @@ function lineKey(type: CartLineType, id: number, brandSlug: string): string {
 }
 
 export function loadPersisted(): Pick<CartState, "lines" | "reservation"> {
-  if (typeof localStorage === "undefined") return { lines: [], reservation: null };
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = safeStorage.getItem("local", STORAGE_KEY);
     if (!raw) return { lines: [], reservation: null };
     const parsed = JSON.parse(raw) as { lines?: CartLine[]; reservation?: CartReservationContext | null };
     const lines = Array.isArray(parsed.lines) ? parsed.lines.map(clampLineAmount) : [];
@@ -85,11 +85,10 @@ function clampLineAmount(line: CartLine): CartLine {
 }
 
 function persist(lines: CartLine[], reservation: CartReservationContext | null) {
-  if (typeof localStorage === "undefined") return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ lines, reservation }));
+    safeStorage.setItem("local", STORAGE_KEY, JSON.stringify({ lines, reservation }));
   } catch {
-    // quota / private mode: el carrito vive solo en memoria
+    // Si no se puede serializar, el carrito sigue en el store.
   }
 }
 
