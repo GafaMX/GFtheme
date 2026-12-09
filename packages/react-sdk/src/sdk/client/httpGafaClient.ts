@@ -365,6 +365,25 @@ function parsePurchaseResult(data: Record<string, unknown> | null | undefined): 
   };
 }
 
+/**
+ * Tiempo maximo de una lectura (GET) al API. Sin limite, un API saturado dejaba
+ * el calendario cargando indefinidamente (en el incidente del 9-dic el p95 llego
+ * a 6-12 s). Con 20 s se corta lo colgado sin cortar lo lento pero sano; el
+ * runtime reintenta una vez (`retry: 1`).
+ */
+export const READ_TIMEOUT_MS = 20_000;
+const TIMEOUT_MESSAGE = "El servidor tardó demasiado en responder. Inténtalo de nuevo.";
+
+/** Cada quien que comparte un request recibe su propia copia: nadie muta la de otro. */
+function cloneShared<T>(value: T): T {
+  if (value === null || typeof value !== "object" || typeof structuredClone !== "function") return value;
+  try {
+    return structuredClone(value);
+  } catch {
+    return value;
+  }
+}
+
 class GafaApiError extends Error {
   constructor(
     message: string,
@@ -524,12 +543,43 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
   async function request(url: string, init: RequestInit = {}): Promise<Response> {
     const method = String(init.method ?? "GET").toUpperCase();
     if (config.safeTestMode) assertSafeTestRequest(method, url);
+
+    // Solo lecturas llevan tiempo limite. Un POST (compra, reserva, login) NO se
+    // aborta por reloj: cortarlo a media peticion no cancela el cobro en el
+    // servidor y el usuario no sabria si se hizo.
+    const isRead = method === "GET" || method === "HEAD";
+    const controller = isRead && typeof AbortController !== "undefined" ? new AbortController() : null;
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let abortFromCaller: (() => void) | undefined;
+    if (controller) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, READ_TIMEOUT_MS);
+      const callerSignal = init.signal;
+      if (callerSignal) {
+        if (callerSignal.aborted) controller.abort();
+        else {
+          abortFromCaller = () => controller.abort();
+          callerSignal.addEventListener("abort", abortFromCaller, { once: true });
+        }
+      }
+    }
+
     try {
-      return await fetch(url, init);
+      return await fetch(url, controller ? { ...init, signal: controller.signal } : init);
     } catch (cause) {
-      const excerpt = cause instanceof Error ? cause.message : String(cause ?? "network error");
+      const excerpt = timedOut
+        ? `timeout after ${READ_TIMEOUT_MS} ms`
+        : cause instanceof Error
+          ? cause.message
+          : String(cause ?? "network error");
       logFailedApiCall({ method, url, status: 0, bodyExcerpt: excerpt });
-      throw new GafaApiError(userFacingApiErrorMessage({ status: 0 }), 0);
+      throw new GafaApiError(timedOut ? TIMEOUT_MESSAGE : userFacingApiErrorMessage({ status: 0 }), 0);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (abortFromCaller) init.signal?.removeEventListener("abort", abortFromCaller);
     }
   }
 
@@ -551,6 +601,12 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
     );
   }
 
+  // GET identicos que llegan mientras otro igual sigue en vuelo (brand, location,
+  // sites... los piden a la vez varios widgets/hooks) comparten el mismo request.
+  // No es cache: al terminar se descarta, asi que un refetch posterior siempre
+  // va a la red. La llave incluye el Authorization para no cruzar sesiones.
+  const inflightGets = new Map<string, { promise: Promise<unknown>; shared: boolean }>();
+
   async function apiGet<T>(path: string, params?: Record<string, string | number | boolean | undefined>): Promise<T> {
     const url = new URL(`${baseUrl}/api${path}`);
     Object.entries(params ?? {}).forEach(([key, value]) => {
@@ -558,13 +614,36 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
     });
 
     const href = url.toString();
-    const response = await request(href, { headers: authHeaders() });
+    const headers = authHeaders();
+    const key = `${headers.Authorization ?? ""}\n${href}`;
 
-    if (!response.ok) {
-      throw await parseErrorBody(response, "GET", href);
+    const pending = inflightGets.get(key);
+    if (pending) {
+      pending.shared = true;
+      return cloneShared((await pending.promise) as T);
     }
 
-    return readJsonSafe(response);
+    const entry = {
+      shared: false,
+      promise: (async () => {
+        const response = await request(href, { headers });
+
+        if (!response.ok) {
+          throw await parseErrorBody(response, "GET", href);
+        }
+
+        return readJsonSafe<T>(response);
+      })() as Promise<unknown>,
+    };
+    inflightGets.set(key, entry);
+    const release = () => {
+      if (inflightGets.get(key) === entry) inflightGets.delete(key);
+    };
+    entry.promise.then(release, release);
+
+    const result = (await entry.promise) as T;
+    // Si alguien mas comparte este resultado, cada quien trabaja sobre su copia.
+    return entry.shared ? cloneShared(result) : result;
   }
 
   async function apiPost<T>(path: string, body: Record<string, string | number | boolean | undefined>): Promise<T> {

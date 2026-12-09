@@ -29,7 +29,9 @@ export type ImagesConfig = {
   provider?: ImageTransformProvider;
   /**
    * Zona de Cloudflare que sirve las transformaciones. Si se omite se usa el
-   * origen de `apiBaseUrl`, que es justo la zona que ya esta en Cloudflare.
+   * origen de `apiBaseUrl` cuando es del dominio de la plataforma (buq.partners);
+   * si el API se llama por el dominio propio de la marca (proxy), se usa
+   * `DEFAULT_TRANSFORM_BASE_URL`, porque ese dominio no esta detras de Cloudflare.
    */
   transformBaseUrl?: string;
   /**
@@ -60,9 +62,37 @@ export type ThumbnailOptions = {
   quality?: number;
 };
 
+/**
+ * Zona de Cloudflare que SI tiene Transformations activadas (la misma del API
+ * publico). Es el respaldo cuando el API se llama a traves del dominio propio de
+ * una marca (Bikla, Cool, Havre, Drifter y similares: `https://marca.mx/api/...`):
+ * ese dominio normalmente NO esta detras de Cloudflare, asi que
+ * `/cdn-cgi/image/...` cae en el fallback del sitio y responde 200 `text/html`
+ * en vez de la imagen. El avatar se rompia y, como las miniaturas se apagan para
+ * toda la sesion al primer error, se escondian todos los avatares.
+ */
+export const DEFAULT_TRANSFORM_BASE_URL = "https://buq.partners";
+
+/** Solo el dominio de la plataforma (y sus subdominios) garantiza `/cdn-cgi/image`. */
+function isTransformZone(origin: string): boolean {
+  try {
+    const host = new URL(origin).hostname.toLowerCase();
+    return host === "buq.partners" || host.endsWith(".buq.partners");
+  } catch {
+    return false;
+  }
+}
+
+function defaultTransformBaseUrl(apiBaseUrl: string): string {
+  const apiOrigin = originOf(apiBaseUrl);
+  // API no valida: sin zona (el provider se apaga mas abajo, como antes).
+  if (!apiOrigin) return "";
+  return isTransformZone(apiOrigin) ? apiOrigin : DEFAULT_TRANSFORM_BASE_URL;
+}
+
 export function resolveImagesConfig(images: ImagesConfig | undefined, apiBaseUrl: string): ResolvedImagesConfig {
   const provider = images?.provider ?? "cloudflare";
-  const transformBaseUrl = trimSlashes(images?.transformBaseUrl ?? originOf(apiBaseUrl));
+  const transformBaseUrl = trimSlashes(images?.transformBaseUrl ?? defaultTransformBaseUrl(apiBaseUrl));
 
   return {
     provider: transformBaseUrl ? provider : "none",
