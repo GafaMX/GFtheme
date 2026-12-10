@@ -676,6 +676,15 @@ export type CheckoutWarningNotice = {
   occurredAt?: string;
 };
 
+export type CatalogListOptions = {
+  /**
+   * Incluye lo que el socio marcó `hide_in_front`. Solo para resolver un link
+   * directo (`?paquete=`): los catálogos normales nunca lo pasan, así que lo
+   * oculto sigue sin listarse.
+   */
+  includeHidden?: boolean;
+};
+
 export type GafaClient = {
   reportCheckoutWarning?(message: string, notice?: CheckoutWarningNotice): void;
   listBrands(): Promise<Brand[]>;
@@ -685,10 +694,10 @@ export type GafaClient = {
   listMeetings(filters?: MeetingFilters): Promise<Meeting[]>;
   /** Una clase por id, para abrir su reserva sin pasar por el calendario. */
   getMeeting?(payload: MeetingLookup): Promise<Meeting | null>;
-  listCombos(brandSlug: string): Promise<CatalogItem[]>;
-  listMemberships(brandSlug: string): Promise<CatalogItem[]>;
+  listCombos(brandSlug: string, options?: CatalogListOptions): Promise<CatalogItem[]>;
+  listMemberships(brandSlug: string, options?: CatalogListOptions): Promise<CatalogItem[]>;
   /** Tienda (agua, proteína, etc.). Opcional: si el endpoint no existe, []. */
-  listProducts?(brandSlug: string): Promise<CatalogItem[]>;
+  listProducts?(brandSlug: string, options?: CatalogListOptions): Promise<CatalogItem[]>;
   getProfile(): Promise<UserProfile | null>;
   listRegistrationFields(brandSlug: string): Promise<CustomFieldGroup[]>;
   listUserCredits(brandSlug: string): Promise<UserCredit[]>;
