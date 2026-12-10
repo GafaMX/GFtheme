@@ -48,6 +48,17 @@ export function matchInPools(
   );
 }
 
+/**
+ * Lo `hide_in_front` solo se vende por link si cuesta algo. Los ids son
+ * secuenciales: un link no puede confirmar gratis un paquete interno de $0
+ * (o sin precio) que el socio dejó oculto.
+ */
+export function isFreeHiddenItem(item: CatalogItem): boolean {
+  if (!(item.raw as { hide_in_front?: unknown } | undefined)?.hide_in_front) return false;
+  const price = item.priceFinal ?? item.price;
+  return typeof price !== "number" || !Number.isFinite(price) || price <= 0;
+}
+
 export type FindPurchasableOptions = CatalogListOptions & {
   /** Solo el tipo pedido, sin caer al resto del catálogo. */
   strictType?: boolean;
@@ -84,7 +95,14 @@ export async function findPurchasableItem(
       client.listMemberships(brand.slug, listOptions),
       client.listProducts ? client.listProducts(brand.slug, listOptions) : Promise.resolve([] as CatalogItem[]),
     ]);
-    const item = matchInPools(preselect, { combos, memberships, products }, options?.strictType);
+    const sellable = (items: CatalogItem[]) => items.filter((item) => !isFreeHiddenItem(item));
+    const item = matchInPools(
+      preselect,
+      options?.includeHidden
+        ? { combos: sellable(combos), memberships: sellable(memberships), products: sellable(products) }
+        : { combos, memberships, products },
+      options?.strictType,
+    );
     if (!item) continue;
     return { item, type: lineTypeOf(item), brandSlug: brand.slug };
   }

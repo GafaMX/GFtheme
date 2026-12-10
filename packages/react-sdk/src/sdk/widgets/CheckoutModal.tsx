@@ -371,6 +371,8 @@ export function CheckoutModal({
   const [purchaseNotice, setPurchaseNotice] = useState<{ title: string; message: string } | null>(null);
   /** Link directo que no se pudo comprar: aviso sobre el listado (no bloquea). */
   const [catalogNotice, setCatalogNotice] = useState<string | null>(null);
+  /** Unidades en el carrito cuando salió el aviso: sumar otra cosa lo borra. */
+  const noticeCartCount = useRef(0);
   const [purchaseChecking, setPurchaseChecking] = useState(false);
   const purchaseClearKey = useRef<string | null>(null);
   const [tab, setTab] = useState<CatalogTab>("packages");
@@ -1179,6 +1181,37 @@ export function CheckoutModal({
   // Boton HTML de compra: el ID llega solo. Se busca en TODAS las marcas de
   // la compañia (no solo la primera sede) y se agrega UNA vez.
   const preselectDone = useRef(false);
+
+  /** Aviso del link directo sobre el listado; se borra al sumar otro artículo. */
+  function showCatalogNotice(type: CartLineType) {
+    noticeCartCount.current = useCartStore
+      .getState()
+      .lines.reduce((sum, line) => sum + line.amount, 0);
+    setCatalogNotice(deepLinkMissNotice(type, language));
+  }
+
+  const storeCartCount = lines.reduce((sum, line) => sum + line.amount, 0);
+  useEffect(() => {
+    if (!catalogNotice || storeCartCount <= noticeCartCount.current) return;
+    // Eligió o agregó otra cosa: el aviso ya no aplica y la compra directa terminó.
+    setCatalogNotice(null);
+    setPreselectStatus("idle");
+  }, [catalogNotice, storeCartCount]);
+
+  // Lo oculto (hide_in_front) nunca se confirma en $0, ni con un descuento:
+  // se quita y se trata como no disponible.
+  useEffect(() => {
+    if (!isFreeTotal) return;
+    const hidden = relevantLines.filter(
+      (line) => (line.raw as { hide_in_front?: unknown } | undefined)?.hide_in_front,
+    );
+    if (hidden.length === 0) return;
+    hidden.forEach((line) => removeItem(line.key));
+    showCatalogNotice(hidden[0].type);
+    stayOnPayRef.current = false;
+    setStep("shop");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isFreeTotal, relevantLines]);
   useEffect(() => {
     if (!preselect || preselectDone.current) return;
     let cancelled = false;
@@ -1238,7 +1271,7 @@ export function CheckoutModal({
     // bloqueo. Un rechazo de regla de Buq (tope, membresía activa) sí bloquea.
     const showNotAvailable = () => {
       if (deepLink) {
-        setCatalogNotice(deepLinkMissNotice(preselect.type, language));
+        showCatalogNotice(preselect.type);
         setTab(preselect.type === "membership" ? "memberships" : preselect.type === "product" ? "products" : "packages");
         stayOnPayRef.current = false;
         setStep("shop");

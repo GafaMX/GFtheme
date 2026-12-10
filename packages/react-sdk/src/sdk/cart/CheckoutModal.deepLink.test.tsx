@@ -42,6 +42,15 @@ const privateCombo: CatalogItem = {
   raw: { id: 3312, hide_in_front: 1 },
 };
 
+const freeHidden: CatalogItem = {
+  id: 4001,
+  name: "Interno gratis",
+  price: 0,
+  priceFinal: 0,
+  type: "combo",
+  raw: { id: 4001, hide_in_front: 1, price: 0 },
+};
+
 const sculpt: CatalogItem = {
   id: 971,
   name: "SCULPT",
@@ -298,5 +307,77 @@ describe("CheckoutModal link directo", () => {
     });
     expect(screen.queryByText(/ya no está disponible/i)).toBeNull();
     expect(screen.queryByRole("button", { name: /pagar/i })).toBeNull();
+  });
+
+  it("un oculto de $0 por link es un miss: listado con aviso, nada en el carrito ni a pagar", async () => {
+    const reservatePurchase = vi.fn(async () => ({ purchaseId: 1 }));
+    const client = mockClient({
+      // Como el cliente real: solo el link directo ve lo oculto.
+      listCombos: async (_slug: string, options?: { includeHidden?: boolean }) =>
+        options?.includeHidden ? [freeHidden, otherCombo] : [otherCombo],
+      reservatePurchase,
+    });
+    renderDeep(client, { type: "combo", id: 4001 });
+
+    expect(
+      await screen.findByText("Este paquete ya no está disponible. Elige otro de la lista."),
+    ).toBeTruthy();
+    expect(screen.queryByText("Interno gratis")).toBeNull();
+    expect(await screen.findByText("Otro paquete")).toBeTruthy();
+    expect(useCartStore.getState().lines).toEqual([]);
+    expect((screen.getByRole("button", { name: /ir a pagar/i }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: /continuar/i })).toBeNull();
+    expect(reservatePurchase).not.toHaveBeenCalled();
+  });
+
+  it("un oculto que llega a total $0 (descuento / carrito guardado) se quita y se avisa", async () => {
+    useCartStore.getState().addItem({
+      id: 4001,
+      type: "combo",
+      name: "Interno gratis",
+      price: 0,
+      priceLabel: "$0",
+      brandSlug: "fitspin",
+      raw: { id: 4001, hide_in_front: 1 },
+    });
+    const reservatePurchase = vi.fn(async () => ({ purchaseId: 1 }));
+    const client = mockClient({ listCombos: async () => [otherCombo], reservatePurchase });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CheckoutModal client={client} skipCatalog onClose={() => undefined} />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByText("Este paquete ya no está disponible. Elige otro de la lista."),
+    ).toBeTruthy();
+    expect(useCartStore.getState().lines).toEqual([]);
+    expect(reservatePurchase).not.toHaveBeenCalled();
+  });
+
+  it("el aviso se borra al agregar otro artículo, sin pantalla de revisión", async () => {
+    const client = mockClient({ listCombos: async () => [otherCombo], getProfile: async () => null });
+    renderDeep(client, { type: "combo", id: 404 });
+
+    const notice = "Este paquete ya no está disponible. Elige otro de la lista.";
+    expect(await screen.findByText(notice)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: /agregar/i }));
+
+    await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+    expect(useCartStore.getState().lines.map((line) => line.id)).toEqual([12]);
+    expect(screen.queryByText(/revisando tu compra/i)).toBeNull();
+  });
+
+  it("el aviso no sobrevive al cierre: un checkout nuevo arranca limpio", async () => {
+    const client = mockClient({ listCombos: async () => [otherCombo], getProfile: async () => null });
+    const first = renderDeep(client, { type: "combo", id: 404 });
+    const notice = "Este paquete ya no está disponible. Elige otro de la lista.";
+    expect(await screen.findByText(notice)).toBeTruthy();
+    first.unmount();
+
+    renderDeep(client, { type: "combo", id: 12 });
+    await screen.findByRole("heading", { name: "Inicia sesión para pagar" });
+    expect(screen.queryByText(notice)).toBeNull();
   });
 });
