@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { waitFor } from "@testing-library/react";
 import { bootGafaSdk, bootGafaSdkFromDom, startEmbedWhenReady, type EmbedHostWindow } from "./embed";
 import { parseGafaSdkConfig } from "./config";
+import { useCartStore } from "./cart/cartStore";
 
 const OPTIONS_JSON = JSON.stringify({
   GAFA_FIT_URL: "https://example.gafa.fit",
@@ -384,5 +385,95 @@ describe("embed drop-in", () => {
       expect(document.querySelector("[data-gafa-sdk-root]")).toBeNull();
       expect(document.querySelector("[data-gafa-sdk-explicit]")).toBeNull();
     });
+  });
+});
+
+describe("embed: link directo al checkout", () => {
+  afterEach(() => {
+    const host = window as EmbedHostWindow;
+    host.GafaThemeSDK?.unmountAll();
+    delete host.GafaThemeSDK;
+    delete host.GafaSdk;
+    delete host.GafaSdkReady;
+    document.documentElement.removeAttribute("data-gf-autoscan");
+    document.body.innerHTML = "";
+    document.body.className = "";
+    window.history.replaceState(null, "", "/");
+    useCartStore.setState({ lines: [], reservation: null });
+    localStorage.removeItem("gafa-sdk:cart-v1");
+  });
+
+  it("?paquete=1 abre el checkout con ese paquete, reemplaza el carrito y limpia la URL", async () => {
+    useCartStore.getState().addItem({
+      id: 77,
+      type: "combo",
+      name: "Viejo",
+      price: 10,
+      priceLabel: "$10",
+      brandSlug: "demo",
+    });
+    window.history.replaceState(null, "", "/comprar?utm=ig&paquete=1#top");
+    mountHost();
+    bootGafaSdkFromDom(document, window, { useMockClient: true });
+
+    expect(window.location.search).toBe("?utm=ig");
+    expect(window.location.hash).toBe("#top");
+    await waitFor(() => {
+      expect(document.querySelector(".gafa-checkout-overlay")).toBeTruthy();
+      expect(useCartStore.getState().lines.map((line) => line.id)).toEqual([1]);
+    });
+  });
+
+  it("modo manual (data-gf-autoscan=off, como Buq-Webs): también abre", async () => {
+    document.documentElement.setAttribute("data-gf-autoscan", "off");
+    window.history.replaceState(null, "", "/?membership=2");
+    mountHost();
+    bootGafaSdkFromDom(document, window, { useMockClient: true });
+
+    await waitFor(() => {
+      expect(document.querySelector(".gafa-checkout-overlay")).toBeTruthy();
+      // El mock del catálogo no marca `type`; solo importa que sea la membresía 2.
+      expect(useCartStore.getState().lines.map((line) => line.id)).toEqual([2]);
+    });
+    expect(window.location.search).toBe("");
+  });
+
+  it("solo una vez: un segundo arranque del mismo SDK no lo reabre", async () => {
+    window.history.replaceState(null, "", "/?paquete=1");
+    mountHost();
+    const sdk = bootGafaSdkFromDom(document, window, { useMockClient: true });
+    await waitFor(() => expect(document.querySelector(".gafa-checkout-overlay")).toBeTruthy());
+
+    const events: string[] = [];
+    sdk.on("buq:checkout:opening", () => events.push("opening"));
+    bootGafaSdkFromDom(document, window, { useMockClient: true });
+    expect(events).toEqual([]);
+  });
+
+  it("sin param (o con un id inválido) no abre nada ni toca el carrito", () => {
+    useCartStore.getState().addItem({
+      id: 77,
+      type: "combo",
+      name: "Viejo",
+      price: 10,
+      priceLabel: "$10",
+      brandSlug: "demo",
+    });
+    window.history.replaceState(null, "", "/?paquete=abc&product=camiseta");
+    mountHost();
+    bootGafaSdkFromDom(document, window, { useMockClient: true });
+
+    expect(document.querySelector(".gafa-checkout-overlay")).toBeNull();
+    expect(useCartStore.getState().lines).toHaveLength(1);
+    expect(window.location.search).toBe("?paquete=abc&product=camiseta");
+  });
+
+  it("el link de restablecer contraseña tiene prioridad sobre el link de compra", async () => {
+    window.history.replaceState(null, "", "/?paquete=1#gafa-pw-reset?token=abc&email=a%40b.com");
+    mountHost();
+    bootGafaSdkFromDom(document, window, { useMockClient: true });
+    await waitFor(() => expect(document.querySelector(".gafa-account-overlay, [role='dialog']")).toBeTruthy());
+    expect(document.querySelector(".gafa-checkout-overlay")).toBeNull();
+    sessionStorage.removeItem("gafa-sdk-password-reset-link");
   });
 });

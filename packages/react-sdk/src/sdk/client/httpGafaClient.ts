@@ -4,6 +4,7 @@ import type {
   CartLineType,
   ClassRating,
   CatalogItem,
+  CatalogListOptions,
   CheckoutConfig,
   CheckoutPayload,
   CreateReservationPayload,
@@ -1021,9 +1022,11 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
   function normalizeCatalogItem(
     raw: RawCatalogItem,
     type: "combo" | "membership" | "product",
+    options?: CatalogListOptions,
   ): CatalogItem | null {
-    // hide_in_front: productos solo para uso interno / backoffice.
-    if (raw.hide_in_front) return null;
+    // hide_in_front: no se lista en el catálogo. Solo un link directo
+    // (`?paquete=`) lo pide con includeHidden: es un link privado.
+    if (raw.hide_in_front && !options?.includeHidden) return null;
     const price = moneyNumber(raw.price);
     const priceFinal = moneyNumber(raw.price_final) ?? price;
     const money = resolveMoneyCurrency(raw.currency);
@@ -1123,7 +1126,11 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
    * `GetBrandMembershipListForUser`). Ahí Buq aplica mínimo/máximo de compras
    * y categoría. La ruta pública no autentica, así que un Bearer ahí no filtra.
    */
-  async function listPurchaseCatalog(brandSlug: string, kind: "combo" | "membership"): Promise<CatalogItem[]> {
+  async function listPurchaseCatalog(
+    brandSlug: string,
+    kind: "combo" | "membership",
+    options?: CatalogListOptions,
+  ): Promise<CatalogItem[]> {
     const type = kind === "combo" ? "combo" : "membership";
     const publicPath = kind === "combo" ? `/brand/${brandSlug}/combos` : `/brand/${brandSlug}/membership`;
     const authedPath =
@@ -1134,7 +1141,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
     const load = async (path: string) => {
       const items = await apiGetAllPages<RawCatalogItem>(path, { only_actives: true });
       return items
-        .map((item) => normalizeCatalogItem(item, type))
+        .map((item) => normalizeCatalogItem(item, type, options))
         .filter((item): item is CatalogItem => Boolean(item));
     };
 
@@ -1197,15 +1204,15 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
       return unwrap(response);
     },
 
-    async listCombos(brandSlug) {
-      return listPurchaseCatalog(brandSlug, "combo");
+    async listCombos(brandSlug, options) {
+      return listPurchaseCatalog(brandSlug, "combo", options);
     },
 
-    async listMemberships(brandSlug) {
-      return listPurchaseCatalog(brandSlug, "membership");
+    async listMemberships(brandSlug, options) {
+      return listPurchaseCatalog(brandSlug, "membership", options);
     },
 
-    async listProducts(brandSlug) {
+    async listProducts(brandSlug, options) {
       if (!brandSlug) return [];
       // Algunas compañías exponen /product, otras /products; si no es público
       // (404) el checkout sigue con productsSelection del create-form-template.
@@ -1213,7 +1220,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         try {
           const items = await apiGetAllPages<RawCatalogItem>(path, { only_actives: true });
           return items
-            .map((item) => normalizeCatalogItem(item, "product"))
+            .map((item) => normalizeCatalogItem(item, "product", options))
             .filter((item): item is CatalogItem => Boolean(item));
         } catch {
           // siguiente ruta — 404 si el endpoint no es público en esa compañía

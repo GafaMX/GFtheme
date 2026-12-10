@@ -6,6 +6,7 @@ import {
   shouldSkipWidgetMount,
 } from "../lifecycle";
 import { hasPasswordResetLink } from "../auth/passwordResetLink";
+import { openCheckoutDeepLink } from "../cart/checkoutDeepLink";
 
 export { readFilterFlag } from "./legacyFilterFlag";
 
@@ -93,6 +94,9 @@ export function bootstrapLegacyWidgets(
   // tiene el boton de cuenta en el header.
   if (hasPasswordResetLink()) {
     runtime.openAccount();
+  } else if (root instanceof Document) {
+    // Link directo `?paquete=` (solo al arrancar la página completa).
+    openCheckoutDeepLink(runtime);
   }
 
   return { mounted: widgets.length, widgets };
