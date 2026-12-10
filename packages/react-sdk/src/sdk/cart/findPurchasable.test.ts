@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CatalogItem, GafaClient } from "../client/types";
-import { findPurchasableItem, matchInPools, sameCatalogId } from "./findPurchasable";
+import { findPurchasableItem, isFreeHiddenItem, matchInPools, sameCatalogId } from "./findPurchasable";
 
 const combo = (id: number, name: string): CatalogItem => ({
   id,
@@ -100,5 +100,47 @@ describe("findPurchasableItem", () => {
     expect(
       (await findPurchasableItem(client, { type: "membership", id: 1143 }, undefined, { strictType: true }))?.type,
     ).toBe("membership");
+  });
+
+  describe("oculto de $0 (ids secuenciales: un link no lo regala)", () => {
+    const hidden = (id: number, extra: Partial<CatalogItem>): CatalogItem => ({
+      id,
+      name: `Oculto ${id}`,
+      type: "combo",
+      raw: { id, hide_in_front: 1 },
+      ...extra,
+    });
+    const clientWith = (items: CatalogItem[]) =>
+      ({
+        listBrands: async () => [{ id: 1, name: "MIS", slug: "msweat" }],
+        listCombos: async () => items,
+        listMemberships: async () => [],
+        listProducts: async () => [],
+      }) as unknown as GafaClient;
+
+    it("isFreeHiddenItem: oculto con precio 0, negativo o sin precio", () => {
+      expect(isFreeHiddenItem(hidden(1, { price: 0, priceFinal: 0 }))).toBe(true);
+      expect(isFreeHiddenItem(hidden(2, { price: 500, priceFinal: 0 }))).toBe(true);
+      expect(isFreeHiddenItem(hidden(3, {}))).toBe(true);
+      expect(isFreeHiddenItem(hidden(4, { price: -5, priceFinal: -5 }))).toBe(true);
+      expect(isFreeHiddenItem(hidden(5, { price: 500, priceFinal: 500 }))).toBe(false);
+      // Un gratis NO oculto (promo pública) no es asunto de esta regla.
+      expect(isFreeHiddenItem({ id: 6, name: "Prueba", type: "combo", price: 0, priceFinal: 0 })).toBe(false);
+    });
+
+    it("link directo: un oculto de $0 es un miss; uno de pago se vende", async () => {
+      const client = clientWith([
+        hidden(4001, { price: 0, priceFinal: 0 }),
+        hidden(4002, { price: 900, priceFinal: 900 }),
+      ]);
+      const opts = { includeHidden: true, strictType: true };
+      expect(await findPurchasableItem(client, { type: "combo", id: 4001 }, undefined, opts)).toBeNull();
+      expect((await findPurchasableItem(client, { type: "combo", id: 4002 }, undefined, opts))?.item.id).toBe(4002);
+    });
+
+    it("sin includeHidden el flujo normal no cambia", async () => {
+      const client = clientWith([hidden(4001, { price: 0, priceFinal: 0 })]);
+      expect((await findPurchasableItem(client, { type: "combo", id: 4001 }))?.item.id).toBe(4001);
+    });
   });
 });
