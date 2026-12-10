@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CatalogItem, GafaClient } from "../client/types";
 import { findPurchasableItem, matchInPools, sameCatalogId } from "./findPurchasable";
 
@@ -65,5 +65,40 @@ describe("findPurchasableItem", () => {
     const match = await findPurchasableItem(client, { type: "product", id: 9 });
     expect(match?.type).toBe("product");
     expect(match?.item.name).toBe("Agua");
+  });
+
+  it("link directo: pide includeHidden al cliente; el flujo normal no lo pide", async () => {
+    const listCombos = vi.fn(async () => [combo(971, "Privado")]);
+    const client = {
+      listBrands: async () => [{ id: 1, name: "Fitspin", slug: "fitspin" }],
+      listCombos,
+      listMemberships: vi.fn(async () => []),
+      listProducts: vi.fn(async () => []),
+    } as unknown as GafaClient;
+
+    await findPurchasableItem(client, { type: "combo", id: 971 });
+    expect(listCombos).toHaveBeenLastCalledWith("fitspin", undefined);
+
+    await findPurchasableItem(client, { type: "combo", id: 971 }, undefined, { includeHidden: true });
+    expect(listCombos).toHaveBeenLastCalledWith("fitspin", { includeHidden: true });
+    expect(client.listMemberships).toHaveBeenLastCalledWith("fitspin", { includeHidden: true });
+    expect(client.listProducts).toHaveBeenLastCalledWith("fitspin", { includeHidden: true });
+  });
+
+  it("strictType: ?paquete=1143 no vende la membresía 1143", async () => {
+    const client = {
+      listBrands: async () => [{ id: 1, name: "MIS", slug: "msweat" }],
+      listCombos: async () => [],
+      listMemberships: async () => [membership(1143, "Founders")],
+      listProducts: async () => [],
+    } as unknown as GafaClient;
+
+    expect(await findPurchasableItem(client, { type: "combo", id: 1143 })).not.toBeNull();
+    expect(
+      await findPurchasableItem(client, { type: "combo", id: 1143 }, undefined, { strictType: true }),
+    ).toBeNull();
+    expect(
+      (await findPurchasableItem(client, { type: "membership", id: 1143 }, undefined, { strictType: true }))?.type,
+    ).toBe("membership");
   });
 });

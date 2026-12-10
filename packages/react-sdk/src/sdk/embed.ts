@@ -1,4 +1,5 @@
 import { capturePasswordResetLink, hasPasswordResetLink } from "./auth/passwordResetLink";
+import { captureCheckoutDeepLink, openCheckoutDeepLink } from "./cart/checkoutDeepLink";
 import { createGafaSdk, type GafaSdk, type RuntimeOptions } from "./runtime";
 import { readLegacyOptionsFromDom, type GafaSdkConfig } from "./config";
 import { readEmbedOptionsFromDom } from "./config/embedOptions";
@@ -85,6 +86,8 @@ export function bootGafaSdk(
       bootstrapLegacyWidgets(previous, documentRef, { mode: "auto" });
     } else if (hasPasswordResetLink()) {
       previous.openAccount();
+    } else {
+      openCheckoutDeepLink(previous);
     }
     latch.resolve(previous);
     win.GafaThemeSDK = previous;
@@ -110,6 +113,8 @@ export function bootGafaSdk(
       sdk.enablePurchaseButtons(documentRef.body ?? undefined);
       if (hasPasswordResetLink()) {
         sdk.openAccount();
+      } else {
+        openCheckoutDeepLink(sdk);
       }
     }
     sdk.heartbeat(mounted.widgets);
@@ -196,6 +201,7 @@ export function startEmbedWhenReady(
 
 if (import.meta.env.MODE !== "test") {
   capturePasswordResetLink();
+  captureCheckoutDeepLink();
   readyLatchFor(window as EmbedHostWindow);
   void startEmbedWhenReady();
 }

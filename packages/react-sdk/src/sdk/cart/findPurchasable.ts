@@ -1,4 +1,4 @@
-import type { CartLineType, CatalogItem, GafaClient } from "../client/types";
+import type { CartLineType, CatalogItem, CatalogListOptions, GafaClient } from "../client/types";
 
 export type PreselectRef = {
   type: CartLineType;
@@ -32,6 +32,8 @@ function lineTypeOf(item: CatalogItem): CartLineType {
 export function matchInPools(
   preselect: PreselectRef,
   pools: { combos: CatalogItem[]; memberships: CatalogItem[]; products?: CatalogItem[] },
+  /** Link directo: `?paquete=` nunca vende una membresía con ese número. */
+  strictType = false,
 ): CatalogItem | undefined {
   const preferred =
     preselect.type === "membership"
@@ -40,11 +42,16 @@ export function matchInPools(
         ? (pools.products ?? [])
         : pools.combos;
   const hit = preferred.find((item) => sameCatalogId(item.id, preselect.id));
-  if (hit) return hit;
+  if (hit || strictType) return hit;
   return [...pools.combos, ...pools.memberships, ...(pools.products ?? [])].find((item) =>
     sameCatalogId(item.id, preselect.id),
   );
 }
+
+export type FindPurchasableOptions = CatalogListOptions & {
+  /** Solo el tipo pedido, sin caer al resto del catálogo. */
+  strictType?: boolean;
+};
 
 /**
  * Resuelve un botón COMPRAR contra el catálogo real de gafa.fit.
@@ -57,7 +64,12 @@ export async function findPurchasableItem(
   client: GafaClient,
   preselect: PreselectRef,
   preferredBrandSlug?: string,
+  /** `includeHidden`: un link directo (`?paquete=`) puede comprar lo `hide_in_front`. */
+  options?: FindPurchasableOptions,
 ): Promise<PurchasableMatch | null> {
+  const listOptions: CatalogListOptions | undefined = options?.includeHidden
+    ? { includeHidden: true }
+    : undefined;
   const brands = await client.listBrands();
   const ordered = preferredBrandSlug
     ? [
@@ -68,11 +80,11 @@ export async function findPurchasableItem(
 
   for (const brand of ordered) {
     const [combos, memberships, products] = await Promise.all([
-      client.listCombos(brand.slug),
-      client.listMemberships(brand.slug),
-      client.listProducts ? client.listProducts(brand.slug) : Promise.resolve([] as CatalogItem[]),
+      client.listCombos(brand.slug, listOptions),
+      client.listMemberships(brand.slug, listOptions),
+      client.listProducts ? client.listProducts(brand.slug, listOptions) : Promise.resolve([] as CatalogItem[]),
     ]);
-    const item = matchInPools(preselect, { combos, memberships, products });
+    const item = matchInPools(preselect, { combos, memberships, products }, options?.strictType);
     if (!item) continue;
     return { item, type: lineTypeOf(item), brandSlug: brand.slug };
   }
