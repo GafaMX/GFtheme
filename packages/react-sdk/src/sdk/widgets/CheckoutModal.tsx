@@ -56,6 +56,7 @@ import { humanizeCheckoutError, isClearPreChargeDecline } from "../payments/chec
 import { showToast } from "../toast/toastStore";
 import { ToastHost } from "../toast/ToastHost";
 import { useGafaThemeOptional } from "../theme/theme";
+import { deepLinkMissNotice } from "../cart/checkoutDeepLink";
 import {
   CHECKOUT_CATALOG_STALE_MS,
   checkoutCatalogQueryKey,
@@ -189,6 +190,12 @@ export type CheckoutModalProps = {
   /** Producto que dispara la compra (boton HTML): se agrega solo al abrir. */
   preselect?: { type: CartLineType; id: number } | null;
   /**
+   * `preselect` viene de un link directo (`?paquete=123`). Cambia dos cosas:
+   * se resuelve también lo `hide_in_front` (link privado) y, si no se puede
+   * comprar, se abre el listado con un aviso en vez de la pantalla «Lo sentimos».
+   */
+  deepLink?: boolean;
+  /**
    * Compra directa (COMPRAR en la pagina de paquetes): salta el catalogo
    * y abre en pagar. El socio puede volver atras para agregar mas.
    * Default: true cuando hay `preselect`.
@@ -309,6 +316,7 @@ export function CheckoutModal({
   seatLabel,
   invitedData,
   preselect,
+  deepLink,
   skipCatalog,
   gafaPayFrontUrl,
   showMembershipOptions: showMembershipOptionsProp,
@@ -361,6 +369,8 @@ export function CheckoutModal({
   );
   /** Pantalla v1 «Lo sentimos»: el clic no abre catálogo ni formulario de pago. */
   const [purchaseNotice, setPurchaseNotice] = useState<{ title: string; message: string } | null>(null);
+  /** Link directo que no se pudo comprar: aviso sobre el listado (no bloquea). */
+  const [catalogNotice, setCatalogNotice] = useState<string | null>(null);
   const [purchaseChecking, setPurchaseChecking] = useState(false);
   const purchaseClearKey = useRef<string | null>(null);
   const [tab, setTab] = useState<CatalogTab>("packages");
@@ -1008,7 +1018,11 @@ export function CheckoutModal({
         !configQuery.isError &&
         (configQuery.isLoading || purchaseChecking || !purchaseAlreadyClear)));
   const reviewingDirect =
-    Boolean(preselect) && !purchaseNotice && preselectStatus !== "idle" && preselectStatus !== "ready";
+    Boolean(preselect) &&
+    !purchaseNotice &&
+    !catalogNotice &&
+    preselectStatus !== "idle" &&
+    preselectStatus !== "ready";
   const reviewingPurchase = reviewingDirect || holdPayForm;
 
   function resolvedGiftCode(): string | null {
@@ -1169,7 +1183,12 @@ export function CheckoutModal({
     if (!preselect || preselectDone.current) return;
     let cancelled = false;
     setPreselectStatus("loading");
-    void findPurchasableItem(client, preselect, brandSlugProp ?? lockedBrandSlug).then((match) => {
+    void findPurchasableItem(
+      client,
+      preselect,
+      brandSlugProp ?? lockedBrandSlug,
+      deepLink ? { includeHidden: true, strictType: true } : undefined,
+    ).then((match) => {
       if (cancelled) return;
       if (!match || (match.type === "combo" && isEnrollmentComboId(enrollmentConfig, match.item.id))) {
         // userPosibilities ya lo ocultó (tope de compras). No abrir el catálogo:
@@ -1213,13 +1232,25 @@ export function CheckoutModal({
   // Compra directa que no está en el catálogo de la sesión: igual preguntamos
   // a Buq. 422 = límite o membresía repetida. 200 = el producto no existe.
   useEffect(() => {
-    if (purchaseNotice || preselectStatus !== "miss" || !preselect) return;
+    if (purchaseNotice || catalogNotice || preselectStatus !== "miss" || !preselect) return;
     if (profileQuery.isLoading) return;
-    if (!isSignedIn || !client.previewPurchase) {
+    // Link directo a algo que no existe: se ve el listado con un aviso, no el
+    // bloqueo. Un rechazo de regla de Buq (tope, membresía activa) sí bloquea.
+    const showNotAvailable = () => {
+      if (deepLink) {
+        setCatalogNotice(deepLinkMissNotice(preselect.type, language));
+        setTab(preselect.type === "membership" ? "memberships" : preselect.type === "product" ? "products" : "packages");
+        stayOnPayRef.current = false;
+        setStep("shop");
+        return;
+      }
       setPurchaseNotice({
         title: "Lo sentimos",
         message: "Este producto ya no está disponible.",
       });
+    };
+    if (!isSignedIn || !client.previewPurchase) {
+      showNotAvailable();
       return;
     }
     if (!profileQuery.data || !brandSlug || !locationSlug) return;
@@ -1262,14 +1293,15 @@ export function CheckoutModal({
       .then(() => {
         if (cancelled) return;
         setPurchaseChecking(false);
-        setPurchaseNotice({
-          title: "Lo sentimos",
-          message: "Este producto ya no está disponible.",
-        });
+        showNotAvailable();
       })
       .catch((err: unknown) => {
         if (cancelled) return;
         setPurchaseChecking(false);
+        if (deepLink && (err as { status?: unknown } | null)?.status === 404) {
+          showNotAvailable();
+          return;
+        }
         setPurchaseNotice({ title: "Lo sentimos", message: purchaseRuleMessage(err) });
       });
     return () => {
@@ -1279,6 +1311,7 @@ export function CheckoutModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     purchaseNotice,
+    catalogNotice,
     preselectStatus,
     preselect?.id,
     preselect?.type,
@@ -2267,6 +2300,11 @@ export function CheckoutModal({
                 </div>
               ) : step === "shop" ? (
                 <>
+                  {catalogNotice ? (
+                    <div className="gafa-checkout-notice" role="status">
+                      {catalogNotice}
+                    </div>
+                  ) : null}
                   <div className="gafa-checkout__toolbar">
                     {combos.length || memberships.length || products.length ? (
                     <div className="gafa-checkout-tabs" role="tablist" aria-label="Tipo de producto">
