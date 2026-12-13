@@ -2,14 +2,13 @@ import { readStoredToken } from "../client/tokenStorage";
 import type { GafaClient, UserProfile } from "../client/types";
 import type { HubUser, SdkTracker } from "./tracker";
 
-function applyProfile(tracker: SdkTracker, profile: UserProfile | null | undefined): HubUser {
-  if (profile?.id == null || profile.id <= 0) return tracker.getUser();
+function applyProfile(tracker: SdkTracker, profile: UserProfile | null | undefined): void {
+  if (profile?.id == null || profile.id <= 0) return;
   tracker.setUser({
     id: profile.id,
     name: profile.name ?? null,
     email: profile.email ?? null,
   });
-  return tracker.getUser();
 }
 
 async function syncProfile(client: GafaClient, tracker: SdkTracker): Promise<HubUser> {
@@ -18,14 +17,22 @@ async function syncProfile(client: GafaClient, tracker: SdkTracker): Promise<Hub
     return current;
   }
   try {
-    return applyProfile(tracker, await client.getProfile());
+    await client.getProfile();
   } catch {
-    return tracker.getUser();
+    // Keep the last profile if the read fails.
   }
+  return tracker.getUser();
 }
 
 export function instrumentClient(client: GafaClient, tracker: SdkTracker): GafaClient {
-  const getProfile = client.getProfile.bind(client);
+  let authEpoch = 0;
+  async function getProfile() {
+    const epoch = authEpoch;
+    const token = readStoredToken();
+    const profile = await client.getProfile();
+    if (epoch === authEpoch && token === readStoredToken()) applyProfile(tracker, profile);
+    return profile;
+  }
 
   const next: GafaClient = {
     ...client,
@@ -37,18 +44,13 @@ export function instrumentClient(client: GafaClient, tracker: SdkTracker): GafaC
       }
       tracker.track({ event: "widget.error", widget: "checkout", props: { severity: "warning", message } });
     },
-    async getProfile() {
-      const profile = await getProfile();
-      applyProfile(tracker, profile);
-      return profile;
-    },
+    getProfile,
     async login(credentials) {
       try {
         const result = await client.login(credentials);
         let userId: number | null = null;
         try {
           const profile = await getProfile();
-          applyProfile(tracker, profile);
           userId = profile?.id ?? null;
         } catch {
           userId = null;
@@ -62,8 +64,10 @@ export function instrumentClient(client: GafaClient, tracker: SdkTracker): GafaC
       }
     },
     logout() {
+      const { id } = tracker.getUser();
+      authEpoch++;
       client.logout();
-      tracker.track({ event: "auth.logged_out", widget: "auth" });
+      tracker.track({ event: "auth.logged_out", widget: "auth", user_id: id });
       tracker.setUserId(null);
     },
     async register(payload) {
@@ -71,7 +75,6 @@ export function instrumentClient(client: GafaClient, tracker: SdkTracker): GafaC
       let userId: number | null = null;
       try {
         const profile = await getProfile();
-        applyProfile(tracker, profile);
         userId = profile?.id ?? null;
       } catch {
         userId = null;
@@ -82,7 +85,7 @@ export function instrumentClient(client: GafaClient, tracker: SdkTracker): GafaC
     },
     async cancelReservation(brandSlug, reservationId) {
       await client.cancelReservation(brandSlug, reservationId);
-      await syncProfile(client, tracker);
+      await syncProfile(next, tracker);
       tracker.track({
         event: "reservation.cancelled",
         widget: "profile",
@@ -92,16 +95,14 @@ export function instrumentClient(client: GafaClient, tracker: SdkTracker): GafaC
   };
 
   if (readStoredToken()) {
-    void getProfile()
-      .then((profile) => applyProfile(tracker, profile))
-      .catch(() => undefined);
+    void getProfile().catch(() => undefined);
   }
 
   if (client.createReservation) {
     const createReservation = client.createReservation.bind(client);
     next.createReservation = async (payload) => {
       const result = await createReservation(payload);
-      const user = await syncProfile(client, tracker);
+      const user = await syncProfile(next, tracker);
       tracker.track({
         event: result.isWaitlist ? "reservation.waitlisted" : "reservation.confirmed",
         widget: "calendar",
@@ -129,7 +130,7 @@ export function instrumentClient(client: GafaClient, tracker: SdkTracker): GafaC
     next.pollInitialPurchaseStatus = async (payload) => {
       const result = await poll(payload);
       if (result.code === 1) {
-        await syncProfile(client, tracker);
+        await syncProfile(next, tracker);
         tracker.track({
           event: "checkout.paid",
           widget: "checkout",

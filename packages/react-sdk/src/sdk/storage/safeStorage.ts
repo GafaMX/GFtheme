@@ -1,4 +1,6 @@
 type StorageKind = "local" | "session";
+const TOMBSTONE = "gafa-sdk:removed:v1";
+
 type MemoryEntry = { value: string | null; pending: boolean };
 
 const memory: Record<StorageKind, Map<string, MemoryEntry>> = {
@@ -11,6 +13,21 @@ function browserStorage(kind: StorageKind): Storage | null | undefined {
   return kind === "local" ? window.localStorage : window.sessionStorage;
 }
 
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", ({ key, storageArea }) => {
+    if (!storageArea) return;
+    for (const kind of ["local", "session"] as const) {
+      try {
+        if (storageArea !== browserStorage(kind)) continue;
+        if (key === null) memory[kind].clear();
+        else memory[kind].delete(key);
+      } catch {
+        // A blocked getter cannot identify this event's storage area.
+      }
+    }
+  });
+}
+
 export const safeStorage = {
   getItem(kind: StorageKind, key: string): string | null {
     if (typeof window === "undefined") return null;
@@ -20,10 +37,15 @@ export const safeStorage = {
     try {
       const storage = browserStorage(kind);
       if (storage) {
-        const value = storage.getItem(key);
-        if (value == null) memory[kind].delete(key);
-        else memory[kind].set(key, { value, pending: false });
-        return value ?? null;
+        let value = storage.getItem(key);
+        if (value == null && cached?.value != null) {
+          // Some in-app browsers intermittently report a missing key.
+          value = storage.getItem(key);
+        }
+        const current = value === TOMBSTONE ? null : value ?? null;
+        if (current === null) memory[kind].delete(key);
+        else memory[kind].set(key, { value: current, pending: false });
+        return current;
       }
     } catch {
       // The last known value is still usable for this page.
@@ -54,15 +76,26 @@ export const safeStorage = {
       const storage = browserStorage(kind);
       if (storage) {
         storage.removeItem(key);
-        if (storage.getItem(key) == null) {
+        if (storage.getItem(key) == null && storage.getItem(key) == null) {
           memory[kind].delete(key);
           return;
         }
       }
     } catch {
-      // Mask a stale native value after a failed removal (e.g. logout).
+      // Some browsers block removal while still allowing writes.
     }
-    memory[kind].set(key, { value: null, pending: true });
+
+    let persisted = false;
+    try {
+      const storage = browserStorage(kind);
+      if (storage) {
+        storage.setItem(key, TOMBSTONE);
+        persisted = storage.getItem(key) === TOMBSTONE;
+      }
+    } catch {
+      // Keep the deletion in memory while the browser blocks persistence.
+    }
+    memory[kind].set(key, { value: null, pending: !persisted });
   },
 
   /** Exercises native reads and writes without consulting the memory fallback. */

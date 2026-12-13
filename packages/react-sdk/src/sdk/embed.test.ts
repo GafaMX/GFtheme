@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { waitFor } from "@testing-library/react";
+import { act, waitFor } from "@testing-library/react";
 import { bootGafaSdk, bootGafaSdkFromDom, startEmbedWhenReady, type EmbedHostWindow } from "./embed";
 import { parseGafaSdkConfig } from "./config";
+import { clearPasswordResetLink } from "./auth/passwordResetLink";
 import { useCartStore } from "./cart/cartStore";
 
 const OPTIONS_JSON = JSON.stringify({
@@ -28,7 +29,7 @@ describe("embed drop-in", () => {
     document.documentElement.removeAttribute("data-gf-autoscan");
     document.body.innerHTML = "";
     window.history.replaceState(null, "", "/");
-    sessionStorage.removeItem("gafa-sdk-password-reset-link");
+    clearPasswordResetLink();
   });
 
   it("exige data-gf-options, igual que el theme v1", () => {
@@ -49,6 +50,38 @@ describe("embed drop-in", () => {
         document.querySelector("[data-gf-theme='login-register']")?.childElementCount,
       ).toBeGreaterThan(0);
     });
+  });
+
+  it("updates the browser notice without replacing mounted roots on re-boot", async () => {
+    const storage = vi.spyOn(window, "localStorage", "get").mockReturnValue(null as unknown as Storage);
+    try {
+      const calendar = document.body.appendChild(document.createElement("div"));
+      const config = parseGafaSdkConfig({ companyId: 80, analyticsEnabled: false });
+      const runtime = { useMockClient: true };
+      let sdk: ReturnType<typeof bootGafaSdk>;
+      await act(async () => {
+        sdk = bootGafaSdk({ ...config, disableOpenInBrowserBanner: false }, document, window, runtime);
+        sdk.mountCalendar(calendar);
+      });
+      const mounted = calendar.firstElementChild;
+      expect(mounted).not.toBeNull();
+      let rebooted: ReturnType<typeof bootGafaSdk>;
+      act(() => {
+        rebooted = bootGafaSdk({ ...config, disableOpenInBrowserBanner: true }, document, window, runtime);
+      });
+      expect(calendar.firstElementChild).toBe(mounted);
+      expect(rebooted!).toBe(sdk!);
+      expect(sdk!.config.disableOpenInBrowserBanner).toBe(true);
+      expect(document.querySelector('[data-gafa-browser-banner="sdk"]')).toBeNull();
+
+      act(() => {
+        expect(bootGafaSdk({ ...config, disableOpenInBrowserBanner: false }, document, window, runtime)).toBe(sdk!);
+      });
+      expect(calendar.firstElementChild).toBe(mounted);
+      expect(document.querySelector('[data-gafa-browser-banner="sdk"]')).not.toBeNull();
+    } finally {
+      storage.mockRestore();
+    }
   });
 
   it("startEmbedWhenReady arranca enseguida si el DOM ya está listo", () => {
@@ -474,6 +507,6 @@ describe("embed: link directo al checkout", () => {
     bootGafaSdkFromDom(document, window, { useMockClient: true });
     await waitFor(() => expect(document.querySelector(".gafa-account-overlay, [role='dialog']")).toBeTruthy());
     expect(document.querySelector(".gafa-checkout-overlay")).toBeNull();
-    sessionStorage.removeItem("gafa-sdk-password-reset-link");
+    clearPasswordResetLink();
   });
 });

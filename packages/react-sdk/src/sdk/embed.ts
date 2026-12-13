@@ -80,6 +80,7 @@ export function bootGafaSdk(
 ): GafaSdk {
   const previous = win.GafaThemeSDK;
   if (previous && typeof previous.mount === "function" && sameSdkIdentity(previous.config, options)) {
+    previous.setBrowserBannerDisabled?.(Boolean(options.disableOpenInBrowserBanner));
     const latch = readyLatchFor(win);
     aliasV2Shortcodes(documentRef);
     if (isAutoScanEnabled(documentRef, win)) {

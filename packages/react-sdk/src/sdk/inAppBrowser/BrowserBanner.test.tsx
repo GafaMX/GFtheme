@@ -30,16 +30,18 @@ afterEach(() => {
   document.cookie = "buq_aviso_navegador=; Path=/; Max-Age=0";
   document.documentElement.removeAttribute(BANNER_DISMISS_ATTR);
   safeStorage.removeItem("session", BANNER_DISMISS_KEY);
+  window.history.replaceState(null, "", "/");
+  vi.useRealTimers();
   document.body.replaceChildren();
 });
 
-it("builds Chrome intents that preserve the scheme, host, path, query and fragment", () => {
-  const url = new URL("https://studio.example:8443/reservar/clase?studio=1&tag=hi%23there#schedule");
+it("builds Chrome intents that preserve only the scheme, host and path", () => {
+  const url = new URL("https://studio.example:8443/reservar/clase?token=SECRET123&email=socio%40mail.com#otp=123456");
   expect(buildChromeIntent(url)).toBe(
-    "intent://studio.example:8443/reservar/clase?studio=1&tag=hi%23there#schedule#Intent;scheme=https;package=com.android.chrome;end",
+    "intent://studio.example:8443/reservar/clase#Intent;scheme=https;package=com.android.chrome;end",
   );
   expect(buildChromeIntent(new URL("http://studio.example/schedule#tomorrow"))).toBe(
-    "intent://studio.example/schedule#tomorrow#Intent;scheme=http;package=com.android.chrome;end",
+    "intent://studio.example/schedule#Intent;scheme=http;package=com.android.chrome;end",
   );
   expect(buildChromeIntent(new URL("file:///calendar.html"))).toBeNull();
 });
@@ -58,11 +60,12 @@ it.each([
 
 it("offers Chrome and remembers keyboard dismissal when Android WebView storage is blocked", () => {
   vi.spyOn(window, "localStorage", "get").mockReturnValue(null as unknown as Storage);
+  window.history.replaceState(null, "", "/reservar?token=SECRET123&email=socio%40mail.com#code=123");
   mount(webView, "en");
   const banner = screen.getByRole("region", { name: "Open in your browser" });
-  expect(within(banner).getByRole("link", { name: "Open in Chrome" }).getAttribute("href")).toBe(
-    buildChromeIntent(window.location),
-  );
+  const href = within(banner).getByRole("link", { name: "Open in Chrome" }).getAttribute("href");
+  expect(href).toBe(buildChromeIntent(window.location));
+  expect(href).not.toMatch(/token=|email=|code=/);
   const close = within(banner).getByRole("button", { name: "Dismiss notice" });
   close.focus();
   fireEvent.keyDown(close, { key: "Escape" });
@@ -191,4 +194,28 @@ it.each([".aw-tabs", "[data-buq-dock]"])("measures and offsets above the studio 
   mount(instagram, "en");
   const host = document.querySelector<HTMLElement>('[data-gafa-browser-banner="sdk"]');
   expect(host?.style.getPropertyValue("--gafa-banner-dock-offset")).toBe("56px");
+});
+
+it("watches late DOM opt-out and session dismissal without polling storage", async () => {
+  vi.useFakeTimers();
+  const session = window.sessionStorage;
+  vi.spyOn(window, "localStorage", "get").mockReturnValue(null as unknown as Storage);
+  const reads = vi.spyOn(Storage.prototype, "getItem");
+  mount(instagram, "en");
+  reads.mockClear();
+
+  act(() => vi.advanceTimersByTime(10_000));
+  expect(reads).not.toHaveBeenCalled();
+  await act(async () => {
+    document.body.appendChild(document.createElement("meta")).setAttribute("data-buq-disable-open-in-browser-banner", "");
+  });
+  expect(document.querySelector("[data-gafa-browser-banner]")).toBeNull();
+  document.querySelector("meta")?.remove();
+
+  mount(instagram, "en");
+  act(() => {
+    session.setItem(BANNER_DISMISS_KEY, "1");
+    window.dispatchEvent(new StorageEvent("storage", { key: BANNER_DISMISS_KEY, newValue: "1", storageArea: session }));
+  });
+  expect(document.querySelector("[data-gafa-browser-banner]")).toBeNull();
 });

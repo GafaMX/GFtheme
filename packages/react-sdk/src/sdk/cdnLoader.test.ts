@@ -10,6 +10,8 @@ import {
   parseEmbedVersion,
   resolveBundleUrl,
 } from "./cdnLoader";
+import { clearPasswordResetLink } from "./auth/passwordResetLink";
+import { safeStorage } from "./storage/safeStorage";
 import { bootGafaSdkFromDom } from "./embed";
 import { BANNER_DISMISS_ATTR, BANNER_DISMISS_COOKIE, BANNER_DISMISS_KEY, buildChromeIntent } from "./inAppBrowser/browserBanner";
 import { browserBannerCopy } from "./inAppBrowser/browserBannerCopy";
@@ -70,11 +72,11 @@ describe("gafa-sdk-loader.js", () => {
     document.documentElement.removeAttribute("lang");
     document.documentElement.removeAttribute(BANNER_DISMISS_ATTR);
     window.history.replaceState(null, "", "/");
-    sessionStorage.removeItem(BANNER_DISMISS_KEY);
+    safeStorage.removeItem("session", BANNER_DISMISS_KEY);
     document.head.innerHTML = "";
     document.body.innerHTML = "";
     sessionStorage.removeItem("gafa-sdk-cdn-sha");
-    sessionStorage.removeItem("gafa-sdk-password-reset-link");
+    clearPasswordResetLink();
   });
 
   it("está alineado con las URLs del helper y no pide otra rama", () => {
@@ -253,20 +255,34 @@ describe("gafa-sdk-loader.js", () => {
     },
   );
 
+  it("skips the timeout on a page with only delegated purchase buttons", () => {
+    document.body.innerHTML = [
+      '<button data-gf-theme="purchase-button" data-gf-combo-id="10">Comprar</button>',
+      '<div data-gafa-v2="purchase-button"><a href="#">Comprar</a></div>',
+      '<button data-gf-buy data-gf-product-id="20">Comprar</button>',
+    ].join("");
+    const schedule = startTimeout(instagram);
+
+    expect(schedule).not.toHaveBeenCalledWith(expect.any(Function), 9000);
+    vi.advanceTimersByTime(9000);
+    expect(document.querySelector("[data-gafa-browser-banner]")).toBeNull();
+  });
+
   it("shows the Chrome intent before a late mount and removes it when the real calendar commits", async () => {
     calendarPage({ language: "en" });
-    window.history.replaceState(null, "", "/reservar?studio=1#horario");
     window.GAFA_SDK_AUTOSCAN = false;
     const calendarSdk = bootCalendar();
     expect(window.GafaThemeSDK).toBe(calendarSdk);
     expect(document.querySelector('[data-gafa-sdk-root="1"]')).toBeNull();
+    window.history.replaceState(null, "", "/reservar?token=SECRET123&email=socio%40mail.com#otp=123456");
     startTimeout(`${webView} [FB_IAB/FB4A;]`);
 
     vi.advanceTimersByTime(9000);
     const banner = screen.getByRole("region", { name: "Open in your browser" });
-    expect(within(banner).getByRole("link", { name: "Open in Chrome" }).getAttribute("href")).toBe(
-      buildChromeIntent(window.location),
-    );
+    const href = within(banner).getByRole("link", { name: "Open in Chrome" }).getAttribute("href");
+    expect(href).toBe(buildChromeIntent(new URL("/reservar", window.location.origin)));
+    expect(href).not.toMatch(/token=|email=|otp=/);
+    clearPasswordResetLink();
 
     act(() => calendarSdk.mount());
     expect(document.querySelector('[data-gafa-sdk-root="1"] > .gafa-sdk .gafa-calendar-toolbar')).not.toBeNull();
@@ -404,7 +420,7 @@ describe("gafa-sdk-loader.js", () => {
     startTimeout(safari);
     expect(document.querySelector('[data-gafa-browser-banner="loader"]')).not.toBeNull();
     window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true;
-    vi.advanceTimersByTime(100);
+    vi.advanceTimersByTime(2000);
     expect(document.querySelector("[data-gafa-browser-banner]")).toBeNull();
   });
 

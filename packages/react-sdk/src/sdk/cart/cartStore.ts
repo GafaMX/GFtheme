@@ -86,7 +86,11 @@ function clampLineAmount(line: CartLine): CartLine {
 
 function persist(lines: CartLine[], reservation: CartReservationContext | null) {
   try {
-    safeStorage.setItem("local", STORAGE_KEY, JSON.stringify({ lines, reservation }));
+    if (lines.length === 0 && reservation === null) {
+      safeStorage.removeItem("local", STORAGE_KEY);
+    } else {
+      safeStorage.setItem("local", STORAGE_KEY, JSON.stringify({ lines, reservation }));
+    }
   } catch {
     // Si no se puede serializar, el carrito sigue en el store.
   }

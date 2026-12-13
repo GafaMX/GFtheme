@@ -77,6 +77,10 @@
     var elements = document.querySelectorAll("[data-gf-theme], [data-gafa-v2]");
     return Array.prototype.some.call(elements, function (element) {
       var shortcode = element.getAttribute("data-gf-theme") || element.getAttribute("data-gafa-v2");
+      // Like mountPurchaseButton in the registry, existing triggers use delegation.
+      if (shortcode === "purchase-button" && (element.querySelector("button, a") || element.textContent.trim())) {
+        return false;
+      }
       return WIDGET_SHORTCODES.indexOf(shortcode) !== -1;
     });
   }
@@ -271,7 +275,7 @@
     var android = /\bAndroid\b/i.test(ua) && /^https?:$/.test(location.protocol) && location.host;
     if (android) {
       var action = document.createElement("a");
-      action.href = "intent://" + location.host + location.pathname + location.search + location.hash +
+      action.href = "intent://" + location.host + location.pathname +
         "#Intent;scheme=" + location.protocol.slice(0, -1) + ";package=com.android.chrome;end";
       action.textContent = copy.android;
       action.style.cssText = "display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;" +
@@ -292,17 +296,28 @@
     close.style.cssText = "min-width:44px;min-height:44px;cursor:pointer;padding:0;" +
       "color:inherit;background:none;border:0;font:inherit;font-size:24px;line-height:1";
     banner.appendChild(close);
+    function checkOptOut() {
+      var currentSdk = window.GafaThemeSDK;
+      return isBrowserBannerDisabled(options, currentSdk && currentSdk.config);
+    }
     var observer = new MutationObserver(function () {
       if (
         !host.isConnected ||
         !hasSdkMountPoint() ||
         sdkHasMounted() ||
-        isBrowserBannerDisabled(options, config) ||
+        checkOptOut() ||
         html.hasAttribute(BANNER_DISMISS_ATTR)
       ) remove();
     });
+    function onStorage(event) {
+      if (event.key !== BANNER_DISMISS_KEY || event.newValue !== "1") return;
+      try {
+        if (event.storageArea === window.sessionStorage) remove();
+      } catch (e) {}
+    }
     function remove() {
       observer.disconnect();
+      window.removeEventListener("storage", onStorage);
       window.clearInterval(optOutTimer);
       stopWatchingDock();
       host.remove();
@@ -320,9 +335,12 @@
     host.appendChild(banner);
     document.body.appendChild(host);
     var stopWatchingDock = watchBottomDock(host);
+    window.addEventListener("storage", onStorage);
     var optOutTimer = window.setInterval(function () {
-      if (window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ === true) remove();
-    }, 100);
+      var currentSdk = window.GafaThemeSDK;
+      if (window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ === true ||
+          (currentSdk && currentSdk.config && currentSdk.config.disableOpenInBrowserBanner === true)) remove();
+    }, 2000);
     observer.observe(html, {
       childList: true,
       subtree: true,
