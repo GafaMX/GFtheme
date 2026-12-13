@@ -42,6 +42,11 @@
   var GITHUB_TIP = "https://api.github.com/repos/GafaMX/GFtheme/commits/cdn-live";
   var FALLBACK =
     "https://cdn.jsdelivr.net/gh/GafaMX/GFtheme@cdn-live/docs/v2-sdk/gafa-sdk.bundle.js";
+  // Sin limite, un raw.githubusercontent / api.github.com lento (webview de
+  // Instagram, red movil) dejaba el calendario esperando el VERSION.txt antes
+  // de pedir el bundle. Pasado el limite se usa el bundle de respaldo (jsDelivr).
+  var VERSION_TIMEOUT_MS = 3500;
+  var TIP_TIMEOUT_MS = 3500;
   var anchor = typeof document !== "undefined" ? document.currentScript : null;
   var queue = [];
   var loading = false;
@@ -86,6 +91,43 @@
     loadNext();
   }
 
+  // fetch() con tiempo limite. Rechaza con Error("timeout") si se pasa; usa
+  // AbortController cuando existe para cortar la conexion de verdad.
+  function fetchWithTimeout(url, options, ms) {
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var controller =
+        typeof AbortController !== "undefined" ? new AbortController() : null;
+      var timer = setTimeout(function () {
+        if (done) return;
+        done = true;
+        if (controller) {
+          try {
+            controller.abort();
+          } catch (e) {}
+        }
+        reject(new Error("timeout"));
+      }, ms);
+      var init = {};
+      for (var k in options) init[k] = options[k];
+      if (controller) init.signal = controller.signal;
+      fetch(url, init).then(
+        function (r) {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          resolve(r);
+        },
+        function (err) {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          reject(err);
+        },
+      );
+    });
+  }
+
   function parseBundle(text) {
     var bundle = /(?:^|\n)bundle=([A-Za-z0-9._-]+\.js)(?:\r?\n|$)/.exec(text);
     if (!bundle) {
@@ -110,10 +152,14 @@
       enqueue(FALLBACK);
       return;
     }
-    fetch(GITHUB_TIP, {
-      cache: "no-store",
-      headers: { Accept: "application/vnd.github.sha" },
-    })
+    fetchWithTimeout(
+      GITHUB_TIP,
+      {
+        cache: "no-store",
+        headers: { Accept: "application/vnd.github.sha" },
+      },
+      TIP_TIMEOUT_MS,
+    )
       .then(function (r) {
         return r.ok ? r.text() : Promise.reject(new Error("tip"));
       })
@@ -137,7 +183,7 @@
       });
   }
 
-  fetch(RAW_VERSION, { cache: "no-store" })
+  fetchWithTimeout(RAW_VERSION, { cache: "no-store" }, VERSION_TIMEOUT_MS)
     .then(function (r) {
       return r.ok ? r.text() : Promise.reject(new Error("version"));
     })
@@ -149,7 +195,13 @@
       }
       tipBundle();
     })
-    .catch(function () {
+    .catch(function (err) {
+      // Timeout = GitHub esta lento desde esta red: ni siquiera se consulta su
+      // API (tambien seria lenta), se va directo al bundle de respaldo.
+      if (err && err.message === "timeout") {
+        enqueue(FALLBACK);
+        return;
+      }
       tipBundle();
     });
 })();

@@ -519,6 +519,27 @@ describe("catálogo con reglas de compra", () => {
     expect(combos[0]?.raw?.reservations_max).toBe(1);
   });
 
+  it("hide_in_front no se lista, salvo que un link directo pida includeHidden", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponseStatus({
+        data: [
+          { id: 1, name: "Público", price: 100, price_final: 100, hide_in_front: 0 },
+          { id: 2, name: "Privado", price: 100, price_final: 100, hide_in_front: 1 },
+        ],
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect((await client().listCombos("fitspin")).map((item) => item.id)).toEqual([1]);
+    expect((await client().listMemberships("fitspin")).map((item) => item.id)).toEqual([1]);
+    expect((await client().listCombos("fitspin", { includeHidden: true })).map((item) => item.id)).toEqual([1, 2]);
+    expect(
+      (await client().listMemberships("fitspin", { includeHidden: true })).map((item) => item.id),
+    ).toEqual([1, 2]);
+    expect((await client().listProducts?.("fitspin", { includeHidden: true }))?.map((item) => item.id)).toEqual([1, 2]);
+    expect((await client().listProducts?.("fitspin"))?.map((item) => item.id)).toEqual([1]);
+  });
+
   it("sin sesión pide el catálogo público", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponseStatus({ data: [{ id: 1, name: "Primera vez", price: 100, price_final: 100 }] }),

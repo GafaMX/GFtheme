@@ -73,7 +73,10 @@ describe("gafa-sdk-loader.js", () => {
     // eslint-disable-next-line no-eval
     eval(source);
 
-    expect(fetchMock).toHaveBeenCalledWith(GAFA_SDK_VERSION_URLS[0], { cache: "no-store" });
+    expect(fetchMock).toHaveBeenCalledWith(GAFA_SDK_VERSION_URLS[0], {
+      cache: "no-store",
+      signal: expect.any(AbortSignal),
+    });
     expect(fetchMock).not.toHaveBeenCalledWith(GAFA_SDK_GITHUB_TIP, expect.anything());
     await waitFor(() => {
       const injected = [...document.querySelectorAll("script")].map((node) => node.getAttribute("src"));
