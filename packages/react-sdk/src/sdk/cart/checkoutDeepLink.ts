@@ -102,6 +102,7 @@ export function takeCheckoutDeepLink(): CheckoutDeepLink | null {
 }
 
 type DeepLinkOpener = {
+  deferCheckoutDeepLink?(open: () => void): boolean;
   openCheckout(props: {
     preselect: { type: CartLineType; id: number };
     skipCatalog: boolean;
@@ -116,20 +117,23 @@ type DeepLinkOpener = {
 export function openCheckoutDeepLink(sdk: DeepLinkOpener): boolean {
   const link = takeCheckoutDeepLink();
   if (!link) return false;
-  try {
-    const cart = useCartStore.getState();
-    cart.replaceLines([]);
-    cart.clearReservation();
-    sdk.openCheckout({
-      preselect: { type: link.type, id: link.id },
-      skipCatalog: true,
-      deepLink: true,
-    });
-    return true;
-  } catch (error) {
-    console.warn("[gafa-sdk] No se pudo abrir el link directo:", error instanceof Error ? error.message : error);
-    return false;
-  }
+  const open = () => {
+    try {
+      const cart = useCartStore.getState();
+      cart.replaceLines([]);
+      cart.clearReservation();
+      sdk.openCheckout({
+        preselect: { type: link.type, id: link.id },
+        skipCatalog: true,
+        deepLink: true,
+      });
+      return true;
+    } catch (error) {
+      console.warn("[gafa-sdk] No se pudo abrir el link directo:", error instanceof Error ? error.message : error);
+      return false;
+    }
+  };
+  return sdk.deferCheckoutDeepLink?.(open) ? false : open();
 }
 
 const MISS_COPY = {

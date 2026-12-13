@@ -168,6 +168,10 @@ describe("gafa-sdk-loader.js", () => {
     return schedule;
   }
 
+  function reportMountFailure() {
+    window.dispatchEvent(new Event("gafa-sdk:mount-error"));
+  }
+
   function calendarPage(options: Record<string, unknown> = {}, attribute = "data-gafa-options") {
     document.body.innerHTML = `
       <script ${attribute} type="application/json">
@@ -188,13 +192,12 @@ describe("gafa-sdk-loader.js", () => {
     ["es", "", ""],
     ["en", "", "en-US"],
     ["fr", "fr-CA", "en-US"],
-  ] as const)("shows the localized %s fallback after nine seconds without the bundle", (language, studio, html) => {
+  ] as const)("shows the localized %s fallback after a confirmed mount failure", (language, studio, html) => {
     document.documentElement.lang = html;
     calendarPage({ language: studio, THEME: { colors: { accent: "#102030" } } });
     startTimeout(instagram);
-    vi.advanceTimersByTime(8999);
     expect(screen.queryByRole("region")).toBeNull();
-    vi.advanceTimersByTime(1);
+    reportMountFailure();
 
     const copy = browserBannerCopy[language];
     const banner = screen.getByRole("region", { name: copy.title });
@@ -222,14 +225,14 @@ describe("gafa-sdk-loader.js", () => {
     `${safari} [FBAN/FBIOS;]`,
     `${safari} [FBAV/485.0.0.39.84;]`,
     `${webView} [FB_IAB/FB4A;]`,
-  ])("shows a timeout notice in Facebook or Messenger (%s)", (ua) => {
+  ])("shows a mount-failure notice in Facebook or Messenger (%s)", (ua) => {
     calendarPage();
     startTimeout(ua);
-    vi.advanceTimersByTime(9000);
+    reportMountFailure();
     expect(screen.getByRole("region", { name: "Abrir en tu navegador" })).toBeDefined();
   });
 
-  it.each(["missing", "empty", "legacy-only", "unsupported"] as const)("does not arm the timer on a %s widget page", (kind) => {
+  it.each(["missing", "empty", "legacy-only", "unsupported"] as const)("ignores mount errors without a supported widget on a %s page", (kind) => {
     document.body.innerHTML = {
       missing: "",
       empty: '<div data-gafa-v2></div>',
@@ -244,14 +247,13 @@ describe("gafa-sdk-loader.js", () => {
   });
 
   it.each(bootstrapableWidgets().filter(({ shortcode }) => shortcode !== "fancy").map(({ shortcode }) => shortcode))(
-    "arms the timer on the registered %s shortcode once the document is ready",
+    "recognizes confirmed failures on the registered %s shortcode",
     (shortcode) => {
-      vi.spyOn(document, "readyState", "get").mockReturnValue("loading");
-      const schedule = startTimeout(instagram);
-      expect(schedule).not.toHaveBeenCalledWith(expect.any(Function), 9000);
       document.body.innerHTML = `<div data-gf-theme="${shortcode}"></div>`;
-      document.dispatchEvent(new Event("DOMContentLoaded"));
-      expect(schedule).toHaveBeenCalledWith(expect.any(Function), 9000);
+      startTimeout(instagram);
+      expect(document.querySelector("[data-gafa-browser-banner]")).toBeNull();
+      reportMountFailure();
+      expect(document.querySelector("[data-gafa-browser-banner]")).not.toBeNull();
     },
   );
 
@@ -268,20 +270,22 @@ describe("gafa-sdk-loader.js", () => {
     expect(document.querySelector("[data-gafa-browser-banner]")).toBeNull();
   });
 
-  it("shows the Chrome intent before a late mount and removes it when the real calendar commits", async () => {
+  it("keeps a healthy slow WebView banner-free and removes the notice after recovery from a confirmed failure", async () => {
     calendarPage({ language: "en" });
     window.GAFA_SDK_AUTOSCAN = false;
     const calendarSdk = bootCalendar();
     expect(window.GafaThemeSDK).toBe(calendarSdk);
     expect(document.querySelector('[data-gafa-sdk-root="1"]')).toBeNull();
-    window.history.replaceState(null, "", "/reservar?token=SECRET123&email=socio%40mail.com#otp=123456");
+    window.history.replaceState(null, "", "/reservar%3Ftoken%3DSECRET123%26email%3Dsocio%40mail.com#otp=123456");
     startTimeout(`${webView} [FB_IAB/FB4A;]`);
 
-    vi.advanceTimersByTime(9000);
+    vi.advanceTimersByTime(10_000);
+    expect(screen.queryByRole("region")).toBeNull();
+    reportMountFailure();
     const banner = screen.getByRole("region", { name: "Open in your browser" });
     const href = within(banner).getByRole("link", { name: "Open in Chrome" }).getAttribute("href");
     expect(href).toBe(buildChromeIntent(new URL("/reservar", window.location.origin)));
-    expect(href).not.toMatch(/token=|email=|otp=/);
+    expect(href).not.toMatch(/SECRET123|socio|otp=/);
     clearPasswordResetLink();
 
     act(() => calendarSdk.mount());
@@ -290,7 +294,7 @@ describe("gafa-sdk-loader.js", () => {
     expect(document.querySelector('[data-gafa-browser-banner="loader"]')).toBeNull();
   });
 
-  it("uses the version timeout fallback before the social-browser banner deadline", async () => {
+  it("waits for the fallback script error before showing a load-failure notice", async () => {
     calendarPage();
     vi.useFakeTimers();
     vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(instagram);
@@ -305,7 +309,9 @@ describe("gafa-sdk-loader.js", () => {
     await vi.advanceTimersByTimeAsync(3500);
     expect(document.querySelector("script[src]")?.getAttribute("src")).toBe(GAFA_SDK_FALLBACK_BUNDLE);
     expect(document.querySelector("[data-gafa-browser-banner]")).toBeNull();
-    await vi.advanceTimersByTimeAsync(5500);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(document.querySelector('[data-gafa-browser-banner="loader"]')).toBeNull();
+    document.querySelector("script[src]")!.dispatchEvent(new Event("error"));
     expect(document.querySelector('[data-gafa-browser-banner="loader"]')).not.toBeNull();
     expect(fetchMock).toHaveBeenCalledOnce();
   });
@@ -415,13 +421,11 @@ describe("gafa-sdk-loader.js", () => {
     expect(screen.queryByRole("region")).toBeNull();
   });
 
-  it("honors the window flag injected after the loader starts and before the deadline", () => {
+  it("honors the window flag injected after the loader starts and before a confirmed failure", () => {
     calendarPage();
-    const schedule = startTimeout(instagram);
-    expect(schedule).toHaveBeenCalledWith(expect.any(Function), 9000);
-    vi.advanceTimersByTime(8500);
+    startTimeout(instagram);
     window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true;
-    vi.advanceTimersByTime(500);
+    reportMountFailure();
     expect(document.querySelector('[data-gafa-browser-banner="loader"]')).toBeNull();
   });
 
@@ -444,10 +448,10 @@ describe("gafa-sdk-loader.js", () => {
     expect(document.querySelector("[data-gafa-browser-banner]")).toBeNull();
   });
 
-  it("still shows the eligible timeout notice on websites carrying TOKENMOVIL", () => {
+  it("still shows the eligible failure notice on websites carrying TOKENMOVIL", () => {
     calendarPage({ TOKENMOVIL: "registration-field" });
     startTimeout(instagram);
-    vi.advanceTimersByTime(9000);
+    reportMountFailure();
     expect(screen.getByRole("region", { name: "Abrir en tu navegador" })).toBeDefined();
   });
 });

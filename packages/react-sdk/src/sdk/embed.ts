@@ -132,6 +132,7 @@ export function bootGafaSdk(
     }
     latch.reject(error);
     resetReadyLatch(win);
+    documentRef.defaultView?.dispatchEvent(new Event("gafa-sdk:mount-error"));
     throw error;
   }
 }

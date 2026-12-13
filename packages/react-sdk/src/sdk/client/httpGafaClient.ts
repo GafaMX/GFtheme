@@ -525,11 +525,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
     return token;
   }
 
-  if (typeof window !== "undefined") {
-    subscribeToAuthChanges(() => {
-      syncTokenFromStorage();
-    });
-  }
+  const stopAuthListener = subscribeToAuthChanges(syncTokenFromStorage);
 
   function authHeaders(): Record<string, string> {
     syncTokenFromStorage();
@@ -1162,6 +1158,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
   }
 
   const httpClient: GafaClient = {
+    dispose: stopAuthListener,
     async listBrands() {
       const response = await apiGet<PaginatedResponse<RawBrand>>("/brand");
       return unwrap(response).map(normalizeBrand);
@@ -1330,10 +1327,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         return profile;
       } catch (error) {
         if (error instanceof GafaApiError && error.status === 401) {
-          if (readStoredToken() === usedToken) {
-            token = null;
-            clearStoredToken();
-          }
+          await clearStoredToken(usedToken);
           return null;
         }
         throw error;
@@ -1839,14 +1833,14 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
       });
 
       token = data.access_token;
-      writeStoredToken(token);
+      await writeStoredToken(token);
 
       return { access_token: data.access_token };
     },
 
     logout() {
       token = null;
-      clearStoredToken();
+      return clearStoredToken();
     },
 
     async register(payload: RegisterPayload) {

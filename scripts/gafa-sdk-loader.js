@@ -147,7 +147,7 @@
     });
   }
 
-  function shouldShowOpenInBrowserBanner(ua, options, config, timedOut) {
+  function shouldShowOpenInBrowserBanner(ua, options, config, failed) {
     if (
       !hasSdkMountPoint() ||
       sdkHasMounted() ||
@@ -156,7 +156,7 @@
       document.querySelector("[data-gafa-browser-banner]")
     ) return false;
     return !canUseStorage("localStorage") || !canUseStorage("sessionStorage") ||
-      (timedOut && isInAppBrowser(ua));
+      (failed && isInAppBrowser(ua));
   }
 
   // Keep this in sync with watchBottomDock in browserBanner.ts.
@@ -194,14 +194,28 @@
     };
   }
 
-  function showBrowserBanner(timedOut) {
+  // Keep in sync with safeIntentPath in browserBanner.ts.
+  function safeIntentPath(pathname) {
+    var decoded = pathname;
+    try {
+      decoded = decodeURIComponent(pathname);
+    } catch (e) {
+      decoded = pathname.replace(/%3f|%23|%26|%3d/gi, function (encoded) {
+        return decodeURIComponent(encoded);
+      });
+    }
+    if (!/[?&#](?:token|email)=/i.test(decoded)) return pathname;
+    return pathname.split(/%3f|%23|%26|[?&#]/i, 1)[0] || "/";
+  }
+
+  function showBrowserBanner(failed) {
     if (!document.body) return false;
     var sdk = window.GafaThemeSDK;
     var config = sdk && sdk.config;
     var options = readHostOptions();
     var html = document.documentElement;
     var ua = window.navigator.userAgent;
-    if (!shouldShowOpenInBrowserBanner(ua, options, config, timedOut)) return false;
+    if (!shouldShowOpenInBrowserBanner(ua, options, config, failed)) return false;
 
     // The bundle (and its translations and styles) may never have loaded.
     var language = String((config && config.language) || options.language || html.lang).trim().toLowerCase().slice(0, 2);
@@ -275,7 +289,7 @@
     var android = /\bAndroid\b/i.test(ua) && /^https?:$/.test(location.protocol) && location.host;
     if (android) {
       var action = document.createElement("a");
-      action.href = "intent://" + location.host + location.pathname +
+      action.href = "intent://" + location.host + safeIntentPath(location.pathname) +
         "#Intent;scheme=" + location.protocol.slice(0, -1) + ";package=com.android.chrome;end";
       action.textContent = copy.android;
       action.style.cssText = "display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;" +
@@ -351,11 +365,13 @@
   }
 
   function startBrowserBanner() {
-    if (!hasSdkMountPoint() || sdkHasMounted() || showBrowserBanner(false)) return;
-    if (isInAppBrowser(window.navigator.userAgent)) {
-      window.setTimeout(function () { showBrowserBanner(true); }, 9000);
-    }
+    showBrowserBanner(false);
   }
+
+  function showConfirmedFailure() {
+    showBrowserBanner(true);
+  }
+  window.addEventListener("gafa-sdk:mount-error", showConfirmedFailure, { once: true });
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", startBrowserBanner, { once: true });
@@ -391,7 +407,13 @@
     loading = true;
     insert(src, function () {
       loading = false;
-      loadNext();
+      if (queue.length) {
+        loadNext();
+      } else if (src !== FALLBACK) {
+        enqueue(FALLBACK);
+      } else {
+        showConfirmedFailure();
+      }
     });
   }
 
