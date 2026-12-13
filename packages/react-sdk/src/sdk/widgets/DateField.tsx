@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { copySdkSkin, type SdkSkin } from "../theme/sdkSkin";
 import { toIsoDate } from "./calendarRange";
 import { MonthCalendar } from "./MonthCalendar";
+import { formatFieldDate, resolveFieldLanguage } from "./fieldCopy";
 
 export type DateFieldMode = "birth" | "date";
 
@@ -19,6 +20,10 @@ export type DateFieldProps = {
    * `date`: el mismo widget, con años hacia adelante (campos especiales).
    */
   mode?: DateFieldMode;
+  /** Idioma del SDK (es / en / fr): textos del campo y del calendario. */
+  language?: string;
+  /** Formato regional de la fecha; si falta se usa `language`. */
+  locale?: string;
 };
 
 function yearsAgo(years: number): string {
@@ -31,13 +36,6 @@ function yearsAhead(years: number): string {
   const date = new Date();
   date.setFullYear(date.getFullYear() + years);
   return toIsoDate(date);
-}
-
-function formatDate(value: string): string {
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(year, (month ?? 1) - 1, day ?? 1);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString("es-MX", { day: "numeric", month: "long", year: "numeric" });
 }
 
 /**
@@ -61,7 +59,10 @@ export function DateField({
   error,
   helpText,
   mode = "date",
+  language,
+  locale: localeProp,
 }: DateFieldProps) {
+  const { locale, copy } = resolveFieldLanguage(language, localeProp);
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -129,7 +130,7 @@ export function DateField({
         onClick={() => setOpen((current) => !current)}
       >
         <span className="gafa-acct-datefield__label">{label}</span>
-        <span className="gafa-acct-datefield__value">{value ? formatDate(value) : "Elegir fecha"}</span>
+        <span className="gafa-acct-datefield__value">{value ? formatFieldDate(value, locale) : copy.pickDate}</span>
         <CalendarGlyph />
       </button>
       {helpText ? <span className="gafa-sdk-field-help">{helpText}</span> : null}
@@ -157,6 +158,8 @@ export function DateField({
                 }}
               >
                 <MonthCalendar
+                  locale={locale}
+                  labels={copy}
                   selectedIso={value || undefined}
                   initialMonth={
                     value ? undefined : mode === "birth" ? new Date(new Date().getFullYear() - 25, 0, 1) : new Date()
@@ -178,10 +181,10 @@ export function DateField({
                       setOpen(false);
                     }}
                   >
-                    Limpiar
+                    {copy.clear}
                   </button>
                   <button type="button" className="gafa-acct-link" onClick={() => setOpen(false)}>
-                    Cerrar
+                    {copy.close}
                   </button>
                 </div>
               </div>

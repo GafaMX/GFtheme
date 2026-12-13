@@ -3057,6 +3057,7 @@ function ReservationAuthGate({
           captcha={captcha}
           brandSlug={brandSlug}
           language={lang}
+          locale={locale}
           initialView="login"
           hideHeader
           onStageChange={setAuthStage}
@@ -3074,7 +3075,8 @@ function ReservationAuthGate({
  */
 function formatTime(value: string, locale: string, timeZone?: string) {
   return new Intl.DateTimeFormat(locale, {
-    hour: "2-digit",
+    // En inglés "7:00 AM", sin el cero inicial; el resto de idiomas no cambia.
+    hour: locale.toLowerCase().startsWith("en") ? "numeric" : "2-digit",
     minute: "2-digit",
     ...(timeZone ? { timeZone } : {}),
   }).format(new Date(value.replace(" ", "T")));

@@ -30,6 +30,8 @@ export type AuthWidgetProps = {
   captcha?: CaptchaProvider;
   initialView?: AuthView;
   language?: string;
+  /** Formato regional de fechas en el registro; si falta se usa `language`. */
+  locale?: string;
   /** Marca cuyos campos especiales de registro hay que pedir. */
   brandSlug?: string;
   baseUrl?: string;
@@ -57,6 +59,7 @@ export function AuthWidget({
   captcha,
   initialView = "login",
   language,
+  locale,
   brandSlug,
   hideHeader,
   onStageChange,
@@ -146,7 +149,7 @@ export function AuthWidget({
         </>
       ) : (
         <>
-          <RegisterForm copy={copy} client={client} captcha={captcha} brandSlug={brandSlug} onAuthenticated={onAuthenticated} />
+          <RegisterForm copy={copy} language={language} locale={locale} client={client} captcha={captcha} brandSlug={brandSlug} onAuthenticated={onAuthenticated} />
           {SHOW_SOCIAL_AUTH ? <SocialAuthButtons /> : null}
           <p className="gafa-auth-links">
             <span>
@@ -390,12 +393,16 @@ function useAuthValidation(copy: AuthCopy) {
 
 function RegisterForm({
   copy,
+  language,
+  locale,
   client,
   captcha,
   brandSlug,
   onAuthenticated,
 }: {
   copy: AuthCopy;
+  language?: string;
+  locale?: string;
   client?: GafaClient;
   captcha?: CaptchaProvider;
   brandSlug?: string;
@@ -542,6 +549,8 @@ function RegisterForm({
             value={customValues[group.id]?.[field.id] ?? field.defaultValue ?? ""}
             onChange={(value) => setCustomValue(group.id, field.id, value)}
             error={fieldErrors[`cf-${group.id}-${field.id}`]}
+            language={language}
+            locale={locale}
           />
         )),
       )}
