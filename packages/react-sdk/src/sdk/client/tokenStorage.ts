@@ -1,5 +1,5 @@
-import { safeStorage } from "../storage/safeStorage";
 import CryptoJS from "crypto-js";
+import { safeStorage } from "../storage/safeStorage";
 
 const STORAGE_KEY = "gafafitSDKAutorization";
 // Misma key hardcodeada que usa el SDK legacy (gafa.fit/resources/assets/js/sdk/GafaFitRequests.js).

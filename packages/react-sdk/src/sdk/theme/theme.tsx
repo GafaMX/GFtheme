@@ -1,7 +1,7 @@
-import { safeStorage } from "../storage/safeStorage";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { buildPalette, definedColor, type BrandBaseColors, type ColorScheme } from "./palette";
 import { readHostColorScheme, resolveSdkColorScheme, watchHostColorScheme, withHostSurfaceVars } from "./hostColorScheme";
+import { safeStorage } from "../storage/safeStorage";
 
 export type ColorSchemePreference = ColorScheme | "system" | "host";
 

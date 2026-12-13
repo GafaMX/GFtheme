@@ -1,5 +1,5 @@
-import { safeStorage } from "../storage/safeStorage";
 import { create } from "zustand";
+import { safeStorage } from "../storage/safeStorage";
 import type { CartLineType } from "../client/types";
 import { clampPurchaseAmount, mergeCartRaw, purchaseAmountCap } from "./purchaseCap";
 
@@ -85,7 +85,15 @@ function clampLineAmount(line: CartLine): CartLine {
 }
 
 function persist(lines: CartLine[], reservation: CartReservationContext | null) {
-  safeStorage.setItem("local", STORAGE_KEY, JSON.stringify({ lines, reservation }));
+  try {
+    if (lines.length === 0 && reservation === null) {
+      safeStorage.removeItem("local", STORAGE_KEY);
+    } else {
+      safeStorage.setItem("local", STORAGE_KEY, JSON.stringify({ lines, reservation }));
+    }
+  } catch {
+    // Si no se puede serializar, el carrito sigue en el store.
+  }
 }
 
 const initial = loadPersisted();

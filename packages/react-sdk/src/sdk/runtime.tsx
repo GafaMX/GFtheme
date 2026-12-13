@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, type ReactNode } from "react";
+import React, { type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { parseSdkConfig, type GafaSdkConfigInput, type GafaSdkConfig } from "./config";
@@ -8,9 +8,8 @@ import { createLegacyGafaFitAdapter } from "./client/legacyGafaFitAdapter";
 import { createHttpGafaClient } from "./client/httpGafaClient";
 import { createCaptchaProvider } from "./captcha/CaptchaProvider";
 import { startCartGuard } from "./cart/cartGuard";
-import { subscribeToAuthChanges, configureTokenStorage } from "./client/tokenStorage";
+import { subscribeToAuthChanges, configureTokenStorage, readStoredToken } from "./client/tokenStorage";
 import { ThemeProvider } from "./theme/theme";
-import { mountBrowserBanner } from "./browser/BrowserBanner";
 import { AuthWidget, type AuthWidgetProps } from "./widgets/AuthWidget";
 import { CalendarWidget, type CalendarWidgetProps } from "./widgets/CalendarWidget";
 import { CatalogWidget, type CatalogWidgetProps } from "./widgets/CatalogWidget";
@@ -25,6 +24,7 @@ import { useCartStore } from "./cart/cartStore";
 import { prefetchCheckoutCatalog } from "./cart/checkoutCatalog";
 import { setGafaPayFrontUrl } from "./payments/gafaPay";
 import { ImagesProvider } from "./images/ImagesProvider";
+import { mountBrowserBanner } from "./inAppBrowser/BrowserBanner";
 import { ensureFancySibling } from "./concierge/adapter";
 import {
   ConciergeHost,
@@ -44,7 +44,6 @@ import {
   markExplicitRoot,
   markSdkRoot,
   nodeContainsMount,
-  SDK_RENDERED_ATTR,
   type SdkMountOptions,
 } from "./lifecycle";
 import "./theme/theme.css";
@@ -92,6 +91,7 @@ export type GafaSdk = {
   /** Eventos de uso hacia el SDK Hub. Nunca tira si el Hub está caído. */
   track: SdkTracker["track"];
   heartbeat(widgets: string[]): void;
+  setBrowserBannerDisabled(disabled: boolean): void;
   /**
    * Listo para `mount` / `openCheckout`. El IIFE también expone
    * `window.GafaSdkReady` (misma promesa) desde que carga el script.
@@ -229,14 +229,6 @@ function silenceLegacyFancy() {
   });
 }
 
-function WidgetRenderSignal({ element }: { element: Element }) {
-  useLayoutEffect(() => {
-    element.setAttribute(SDK_RENDERED_ATTR, "1");
-    return () => element.removeAttribute(SDK_RENDERED_ATTR);
-  }, [element]);
-  return null;
-}
-
 export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions = {}): GafaSdk {
   const config = parseSdkConfig(input);
   const events = createEventBus();
@@ -261,15 +253,23 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
   });
   // Login/logout invalidan toda la cache: perfil, creditos y reservas cambian
   // con la sesion, y pueden haberse cacheado antes de autenticar.
-  subscribeToAuthChanges(() => queryClient.invalidateQueries());
+  let analyticsToken = readStoredToken();
+  const unsubAuth = subscribeToAuthChanges(() => {
+    const token = readStoredToken();
+    if (token !== analyticsToken) {
+      analyticsToken = token;
+      if (tracker.getUser().id !== null) tracker.setUserId(null);
+    }
+    void queryClient.invalidateQueries();
+  });
   // Saca del carrito (también el guardado) lo que Buq no deja comprar.
   const cartGuard = typeof window !== "undefined" ? startCartGuard({ client }) : null;
   const unsubGuardAuth = subscribeToAuthChanges(() => cartGuard?.recheck());
   const mounts = new Set<MountedWidget>();
   const mountsByElement = new WeakMap<Element, MountedWidget>();
   const conciergeHosts = new Set<HTMLElement>();
-  const storageScope = `${config.companyId}:${config.publicClientId ?? "x"}`;
-  let removeBrowserBanner: (() => void) | undefined;
+  let checkedBrowserBanner = false;
+  let unmountBrowserBanner: (() => void) | undefined;
   prefetchCheckoutCatalog(queryClient, client);
   const unsubCartWarm = useCartStore.subscribe(() => {
     prefetchCheckoutCatalog(queryClient, client);
@@ -294,11 +294,12 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
           }
           mounts.delete(mounted);
           mountsByElement.delete(element);
-          if (mounts.size === 0) {
-            removeBrowserBanner?.();
-            removeBrowserBanner = undefined;
-          }
           if (element instanceof HTMLElement) clearSdkRoot(element);
+          if (!mounts.size) {
+            unmountBrowserBanner?.();
+            unmountBrowserBanner = undefined;
+            checkedBrowserBanner = false;
+          }
         }
       };
 
@@ -308,10 +309,9 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
             <ImagesProvider images={config.images} apiBaseUrl={config.apiBaseUrl}>
               <ThemeProvider
                 theme={config.theme}
-                storageScope={storageScope}
+                storageScope={`${config.companyId}:${config.publicClientId ?? "x"}`}
               >
                 {node}
-                <WidgetRenderSignal element={element} />
               </ThemeProvider>
             </ImagesProvider>
           </QueryClientProvider>
@@ -321,8 +321,9 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
       mounts.add(mounted);
       mountsByElement.set(element, mounted);
       if (element instanceof HTMLElement) markSdkRoot(element);
-      if (mounts.size === 1) {
-        removeBrowserBanner = mountBrowserBanner(config, storageScope, element);
+      if (!checkedBrowserBanner && element.isConnected) {
+        checkedBrowserBanner = true;
+        unmountBrowserBanner = mountBrowserBanner(element, config);
       }
       return mounted;
     } catch (error) {
@@ -370,6 +371,15 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
   }
 
   const sdk: GafaSdk = {
+    setBrowserBannerDisabled(disabled) {
+      if (Boolean(config.disableOpenInBrowserBanner) === disabled) return;
+      config.disableOpenInBrowserBanner = disabled;
+      unmountBrowserBanner?.();
+      unmountBrowserBanner = undefined;
+      const element = Array.from(mounts).find((mount) => mount.element.isConnected)?.element;
+      checkedBrowserBanner = Boolean(element);
+      if (!disabled && element) unmountBrowserBanner = mountBrowserBanner(element, config);
+    },
     config,
     client,
     on(eventName, listener) {
@@ -772,6 +782,7 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
       purchaseButtonsStop = null;
       unsubCartWarm();
       unsubGuardAuth();
+      unsubAuth();
       cartGuard?.stop();
       activeCheckout = null;
       activeAccount = null;

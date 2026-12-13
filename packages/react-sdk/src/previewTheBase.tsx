@@ -1,4 +1,3 @@
-import { safeStorage } from "./sdk/storage/safeStorage";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "./sdk/theme/theme";
@@ -20,6 +19,7 @@ import { createHttpGafaClient } from "./sdk/client/httpGafaClient";
 import { SAFE_TEST_BLOCKED_MESSAGE, subscribeSafeTestBlocked } from "./sdk/client/safeTestGuard";
 import { configureTokenStorage } from "./sdk/client/tokenStorage";
 import { parseGafaSdkConfig } from "./sdk/config";
+import { safeStorage } from "./sdk/storage/safeStorage";
 import "./sdk/theme/theme.css";
 import "./sdk/widgets/widgets.css";
 import "./demo/demo.css";

@@ -1,7 +1,7 @@
-import { safeStorage } from "../storage/safeStorage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import type { GafaClient, UserReservation } from "../client/types";
+import { safeStorage } from "../storage/safeStorage";
 import { ClassRatingDialog } from "./ClassRatingDialog";
 import {
   classRatingIsComplete,

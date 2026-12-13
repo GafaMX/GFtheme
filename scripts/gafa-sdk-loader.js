@@ -51,68 +51,48 @@
   var queue = [];
   var loading = false;
 
-  var banner = null;
-  var dismissedAttr = "data-gafa-browser-banner-dismissed";
-  var dismissKey = "gafa-sdk:browser-banner-dismissed";
-  var dismissCookie = "buq_aviso_navegador=1";
-  var dismissSeconds = 86400;
-  var optOutAttr = "data-buq-disable-open-in-browser-banner";
+  var BANNER_DISMISS_KEY = "gafa-sdk:browser-banner-dismissed";
+  var BANNER_DISMISS_ATTR = "data-gafa-browser-banner-dismissed";
+  var DISABLE_BANNER_ATTR = "data-buq-disable-open-in-browser-banner";
+  var BANNER_DISMISS_COOKIE = "buq_aviso_navegador=1; Path=/; Max-Age=86400; SameSite=Lax";
 
-  // Declarative shortcodes that render UI. Fancy and delegated buy links have no React root.
-  var renderingShortcodes = [
+  function readHostOptions() {
+    var node = document.querySelector("[data-gafa-options]") || document.querySelector("[data-gf-options]");
+    try {
+      return node ? JSON.parse(node.textContent) || {} : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  // Match the renderable shortcodes in widgets/registry.ts. The legacy fancy
+  // container is only a checkout host and does not render on page load.
+  var WIDGET_SHORTCODES = [
     "meetings-calendar", "combo-list", "membership-list", "staff-list", "service-list",
     "login", "register", "password-recovery", "login-register", "login-register-pages",
     "profile-info", "purchase-button", "concierge",
   ];
-  var renderedAttr = "data-gafa-sdk-rendered";
-  var mountPoints = [];
-  var mountTimer;
-  var mountObserver;
-  var visibleBannerTimer;
-  var showingStorageFailure = false;
 
-  function collectMountPoints() {
-    return Array.prototype.filter.call(
-      document.querySelectorAll("[data-gf-theme], [data-gafa-v2]"),
-      function (node) {
-        var name = node.getAttribute("data-gf-theme") || node.getAttribute("data-gafa-v2");
-        if (name === "purchase-button" && !node.hasAttribute(renderedAttr)) {
-          // A blank purchase-button mounts a widget; authored content is handled by delegation.
-          return !node.querySelector("button, a") && !node.textContent.trim();
-        }
-        return renderingShortcodes.indexOf(name) !== -1;
-      },
-    );
-  }
-
-  function hasRenderedWidget() {
-    return mountPoints.some(function (node) {
-      if (!node.isConnected) return false;
-      if (node.getAttribute(renderedAttr) === "1") return true;
-      // A cached older bundle still renders ThemeProvider directly inside its registered root.
-      return node.getAttribute("data-gafa-sdk-root") === "1" &&
-        node.firstElementChild && node.firstElementChild.matches(".gafa-sdk[data-color-scheme]");
+  function hasSdkMountPoint() {
+    var elements = document.querySelectorAll("[data-gf-theme], [data-gafa-v2]");
+    return Array.prototype.some.call(elements, function (element) {
+      var shortcode = element.getAttribute("data-gf-theme") || element.getAttribute("data-gafa-v2");
+      // Like mountPurchaseButton in the registry, existing triggers use delegation.
+      if (shortcode === "purchase-button" && (element.querySelector("button, a") || element.textContent.trim())) {
+        return false;
+      }
+      return WIDGET_SHORTCODES.indexOf(shortcode) !== -1;
     });
   }
 
-  function bundleConfig() {
-    return (window.GafaThemeSDK && window.GafaThemeSDK.config) || {};
+  function isInAppBrowser(ua) {
+    return /\b(?:Instagram|FBAN|FBAV|FB_IAB)\b/i.test(ua);
   }
 
-  function bannerDisabled() {
-    return window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ === true ||
-      bundleConfig().disableOpenInBrowserBanner === true ||
-      readBannerOptions().disableOpenInBrowserBanner === true ||
-      Boolean(document.querySelector('[data-gafa-webview="true"], [data-gf-webview="true"]')) ||
-      Array.prototype.some.call(document.querySelectorAll("[" + optOutAttr + "]"), function (node) {
-        return !/^(false|0|no)$/i.test(node.getAttribute(optOutAttr).trim());
-      });
-  }
-
-  // Same write/read/remove probe as the SDK. Keep native property access inside the try.
-  function storageAvailable(property) {
+  // Keep the native probe in sync with storage/safeStorage.ts.
+  function canUseStorage(kind) {
     try {
-      var storage = window[property];
+      var storage = window[kind];
       if (!storage) return false;
       var key = "gafa-sdk:storage-probe:" + Math.random().toString(36).slice(2);
       storage.setItem(key, "1");
@@ -127,249 +107,260 @@
     }
   }
 
+  function sdkHasMounted() {
+    // runtime.tsx marks the container before React commits. ThemeProvider
+    // renders the .gafa-sdk wrapper directly inside it when React commits.
+    return window.GafaThemeSDK && typeof window.GafaThemeSDK.mount === "function" &&
+      document.querySelector('[data-gafa-sdk-root="1"] > .gafa-sdk');
+  }
+
   function wasBannerDismissed() {
-    var now = Date.now();
-    if (Number(document.documentElement.getAttribute(dismissedAttr)) > now) return true;
+    if (document.documentElement.hasAttribute(BANNER_DISMISS_ATTR)) return true;
     try {
-      if (Number(window.sessionStorage.getItem(dismissKey)) > now) return true;
+      if (window.sessionStorage.getItem(BANNER_DISMISS_KEY) === "1") return true;
     } catch (e) {}
     try {
-      return document.cookie.split(";").some(function (cookie) { return cookie.trim() === dismissCookie; });
+      return /(?:^|;\s*)buq_aviso_navegador=1(?:;|$)/.test(document.cookie);
     } catch (e) {
       return false;
     }
   }
 
-  function isInAppBrowser() {
-    return /Instagram|FBAN|FBAV|FB_IAB/i.test(window.navigator.userAgent);
-  }
-
-  function storageBlocked() {
-    return !storageAvailable("localStorage") || !storageAvailable("sessionStorage");
-  }
-
-  function hasMountPoints() {
-    return mountPoints.some(function (node) { return node.isConnected; });
-  }
-
-  function sdkBannerRendered() {
-    return Boolean(document.querySelector("[data-gafa-browser-banner-root] .gafa-browser-banner"));
-  }
-
-  function shouldShowOpenInBrowserBanner(blocked, mountTimedOut) {
-    return hasMountPoints() && !bannerDisabled() && !wasBannerDismissed() &&
-      (blocked || (mountTimedOut && isInAppBrowser() && !hasRenderedWidget()));
-  }
-
-  function startWatchingMount() {
-    mountPoints = collectMountPoints();
-    if (!hasMountPoints() || bannerDisabled() || wasBannerDismissed() || sdkBannerRendered()) return;
-
-    var blocked = storageBlocked();
-    if (shouldShowOpenInBrowserBanner(blocked, false)) {
-      showBanner(true);
-    } else {
-      var autoscan = document.documentElement.getAttribute("data-gf-autoscan");
-      if (autoscan === null && document.body) autoscan = document.body.getAttribute("data-gf-autoscan");
-      if (window.GAFA_SDK_AUTOSCAN === false || autoscan === "off" || autoscan === "false" ||
-        !isInAppBrowser() || hasRenderedWidget()) return;
-      mountTimer = window.setTimeout(function () {
-        var nowBlocked = storageBlocked();
-        if (shouldShowOpenInBrowserBanner(nowBlocked, true) && !sdkBannerRendered()) showBanner(nowBlocked);
-        else stopWatchingMount();
-      }, 9000);
-    }
-    if (typeof MutationObserver === "function") {
-      mountObserver = new MutationObserver(clearTimeoutBanner);
-      mountPoints.forEach(function (node) {
-        mountObserver.observe(node, { attributeFilter: [renderedAttr], childList: true });
-      });
-    }
-    window.addEventListener("buq:sdk:ready", clearTimeoutBanner);
-    window.addEventListener("buq:sdk:browser-banner-rendered", clearTimeoutBanner);
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", startWatchingMount, { once: true });
-  } else {
-    startWatchingMount();
-  }
-
-  function stopWatchingMount() {
-    window.clearTimeout(mountTimer);
-    window.clearInterval(visibleBannerTimer);
-    if (mountObserver) mountObserver.disconnect();
-    window.removeEventListener("buq:sdk:ready", clearTimeoutBanner);
-    window.removeEventListener("buq:sdk:browser-banner-rendered", clearTimeoutBanner);
-    if (banner) banner.remove();
-    banner = null;
-  }
-
-  function clearTimeoutBanner() {
-    if (bannerDisabled() || wasBannerDismissed() || sdkBannerRendered() ||
-      (!showingStorageFailure && hasRenderedWidget()) || !hasMountPoints()) stopWatchingMount();
-  }
-
-  function readBannerOptions() {
-    var node = document.querySelector("[data-gafa-options]") || document.querySelector("[data-gf-options]");
+  function rememberBannerDismissal() {
     try {
-      return node ? JSON.parse(node.textContent) || {} : {};
-    } catch (e) {
-      return {};
-    }
+      window.sessionStorage.setItem(BANNER_DISMISS_KEY, "1");
+    } catch (e) {}
+    try {
+      document.cookie = BANNER_DISMISS_COOKIE;
+    } catch (e) {}
   }
 
-  function supportedLanguage(value) {
-    var prefix = typeof value === "string" ? value.trim().toLowerCase().slice(0, 2) : "";
-    return /^(es|en|fr)$/.test(prefix) ? prefix : "";
-  }
+  function isBrowserBannerDisabled(options, config) {
+    if (
+      window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ === true ||
+      options.disableOpenInBrowserBanner === true ||
+      (config && config.disableOpenInBrowserBanner === true)
+    ) return true;
 
-  // Mirrors browserBannerLayout.ts. The standalone loader has no access to the bundle.
-  function positionAboveBottomNavigation() {
-    var viewportHeight = window.innerHeight;
-    var offset = 0;
-    document.querySelectorAll("nav, [role=navigation], [data-gafa-bottom-dock], [data-gafa-concierge-bar], .aw-tabs, [data-buq-dock]").forEach(function (node) {
-      for (var container = node; container && container !== document.body; container = container.parentElement) {
-        var style = window.getComputedStyle(container);
-        var isBottomPositioned = (style.position === "fixed" || style.position === "sticky") &&
-          style.bottom !== "auto";
-        if (!isBottomPositioned && !container.matches("[data-gafa-bottom-dock], .aw-tabs, [data-buq-dock]")) continue;
-        var rect = container.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0 && rect.top > viewportHeight / 2 &&
-          rect.top < viewportHeight && style.visibility !== "hidden") {
-          offset = Math.max(offset, viewportHeight - rect.top);
-        }
-        break;
-      }
+    return Array.prototype.some.call(document.querySelectorAll("[" + DISABLE_BANNER_ATTR + "]"), function (node) {
+      return !/^(false|0|no)$/i.test(node.getAttribute(DISABLE_BANNER_ATTR).trim());
     });
-    var property = "--gafa-browser-banner-dock-offset";
-    var value = offset + "px";
-    if (banner.style.getPropertyValue(property) !== value) banner.style.setProperty(property, value);
   }
 
-  function showBanner(blocked) {
-    showingStorageFailure = blocked;
-    var options = readBannerOptions();
-    var sdkConfig = bundleConfig();
-    var language = supportedLanguage(sdkConfig.language) ||
-      supportedLanguage(options.language) || supportedLanguage(document.documentElement.lang) || "es";
-    // Mirrors the SDK's browser/frases.ts. This loader runs without the bundle.
+  function shouldShowOpenInBrowserBanner(ua, options, config, timedOut) {
+    if (
+      !hasSdkMountPoint() ||
+      sdkHasMounted() ||
+      isBrowserBannerDisabled(options, config) ||
+      wasBannerDismissed() ||
+      document.querySelector("[data-gafa-browser-banner]")
+    ) return false;
+    return !canUseStorage("localStorage") || !canUseStorage("sessionStorage") ||
+      (timedOut && isInAppBrowser(ua));
+  }
+
+  // Keep this in sync with watchBottomDock in browserBanner.ts.
+  function watchBottomDock(host) {
+    function update() {
+      var height = document.documentElement.clientHeight || window.innerHeight;
+      var offset = 0;
+      var studioDockSelector = ".aw-tabs, [data-buq-dock]";
+      var docks = document.querySelectorAll(studioDockSelector + ", nav, [role='navigation'], [data-gafa-bottom-dock], .gafa-concierge-bar");
+      Array.prototype.forEach.call(docks, function (dock) {
+        var rect = dock.getBoundingClientRect();
+        if (!rect.height || rect.top < height / 2 || rect.top >= height) return;
+        if (dock.matches(studioDockSelector)) {
+          offset = Math.max(offset, height - rect.top);
+          return;
+        }
+        for (var element = dock; element && element !== document.body; element = element.parentElement) {
+          var style = window.getComputedStyle(element);
+          if ((style.position === "fixed" || style.position === "sticky") && style.bottom !== "auto") {
+            offset = Math.max(offset, height - rect.top);
+            break;
+          }
+        }
+      });
+      host.style.setProperty("--gafa-banner-dock-offset", offset + "px");
+    }
+
+    var observer = new MutationObserver(update);
+    observer.observe(document.body, { subtree: true, childList: true });
+    window.addEventListener("resize", update);
+    update();
+    return function () {
+      observer.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }
+
+  function showBrowserBanner(timedOut) {
+    if (!document.body) return false;
+    var sdk = window.GafaThemeSDK;
+    var config = sdk && sdk.config;
+    var options = readHostOptions();
+    var html = document.documentElement;
+    var ua = window.navigator.userAgent;
+    if (!shouldShowOpenInBrowserBanner(ua, options, config, timedOut)) return false;
+
+    // The bundle (and its translations and styles) may never have loaded.
+    var language = String((config && config.language) || options.language || html.lang).trim().toLowerCase().slice(0, 2);
+    if (language !== "en" && language !== "fr") language = "es";
+    // Keep in sync with browserBannerCopy.ts.
     var copy = {
       es: {
         title: "Abrir en tu navegador",
-        ios: "Toca ⋯ y luego “Abrir en Safari”.",
-        other: "Abre esta página en tu navegador habitual para reservar.",
-        chrome: "Abrir en Chrome",
-        dismiss: "Cerrar aviso",
+        ios: 'Toca ⋯ y luego "Abrir en Safari".',
+        android: "Abrir en Chrome",
+        generic: "Abre esta página en tu navegador habitual.",
+        close: "Cerrar aviso",
       },
       en: {
         title: "Open in your browser",
-        ios: "Tap ⋯, then “Open in Safari”.",
-        other: "Open this page in your regular browser to book.",
-        chrome: "Open in Chrome",
-        dismiss: "Dismiss notice",
+        ios: 'Tap ⋯, then "Open in Safari".',
+        android: "Open in Chrome",
+        generic: "Open this page in your usual browser.",
+        close: "Dismiss notice",
       },
       fr: {
         title: "Ouvrir dans votre navigateur",
-        ios: "Touchez ⋯, puis « Ouvrir dans Safari ».",
-        other: "Ouvrez cette page dans votre navigateur habituel pour réserver.",
-        chrome: "Ouvrir dans Chrome",
-        dismiss: "Fermer l’avis",
+        ios: 'Touchez ⋯, puis « Ouvrir dans Safari ».',
+        android: "Ouvrir dans Chrome",
+        generic: "Ouvrez cette page dans votre navigateur habituel.",
+        close: "Fermer l’avis",
       },
     }[language];
 
-    var ua = window.navigator.userAgent;
-    var android = /Android/i.test(ua);
-    var ios = /iPhone|iPad|iPod/i.test(ua) ||
-      (/Macintosh/i.test(ua) && window.navigator.maxTouchPoints > 1);
-    var theme = sdkConfig.theme || options.THEME || options.theme || {};
+    var theme = (config && config.theme) || options.THEME || {};
     var colors = theme.colors || {};
-    banner = document.createElement("section");
-    banner.setAttribute("data-gafa-browser-banner-fallback", blocked ? "storage" : "timeout");
+    var host = document.createElement("div");
+    host.setAttribute("data-gafa-browser-banner", "loader");
+    host.style.cssText =
+      "position:fixed;z-index:1000;left:0;right:0;bottom:var(--gafa-banner-dock-offset,0px);" +
+      "width:calc(100% - 24px);max-width:420px;margin:0 auto;padding-bottom:8px;" +
+      "padding-bottom:max(8px,env(safe-area-inset-bottom,0px));pointer-events:none";
+
+    var banner = document.createElement("section");
     banner.setAttribute("role", "region");
     banner.setAttribute("aria-label", copy.title);
     banner.lang = language;
-    banner.style.cssText = "position:fixed;z-index:1000;left:50%;transform:translateX(-50%);" +
-      "--gafa-browser-banner-clearance:max(var(--gafa-browser-banner-dock-offset, 0px), var(--gafa-browser-banner-bottom-offset, 0px));" +
-      "bottom:8px;bottom:calc(8px + var(--gafa-browser-banner-clearance));" +
-      "box-sizing:border-box;width:calc(100% - 24px);max-width:32rem;display:flex;align-items:center;" +
-      "gap:8px;padding:8px;padding-bottom:calc(8px + max(0px, env(safe-area-inset-bottom, 0px) - var(--gafa-browser-banner-clearance)));" +
-      "border-radius:var(--gafa-radius-md, 16px);font:inherit;font-size:14px;line-height:1.4;" +
-      "text-align:start;background-color:var(--gafa-color-surface-raised, var(--sdk-input-bg, var(--gafa-banner-surface, Canvas)));" +
-      "color:var(--gafa-color-text, var(--sdk-text-color, var(--gafa-banner-text, CanvasText)));" +
-      "border:1px solid var(--gafa-color-border, var(--sdk-border-color, var(--gafa-banner-border, var(--gafa-banner-brand, currentColor))));";
-    if (theme.colorScheme === "light" || theme.colorScheme === "dark") {
-      banner.style.colorScheme = theme.colorScheme;
-    }
-    if (colors.surfaceRaised || colors.surface) {
-      banner.style.setProperty("--gafa-banner-surface", colors.surfaceRaised || colors.surface);
-    }
-    if (colors.text) banner.style.setProperty("--gafa-banner-text", colors.text);
-    if (colors.border) banner.style.setProperty("--gafa-banner-border", colors.border);
-    if (colors.brand || colors.primary) {
-      banner.style.setProperty("--gafa-banner-brand", colors.brand || colors.primary);
-    }
+    banner.style.cssText =
+      "display:flex;align-items:center;gap:6px;box-sizing:border-box;pointer-events:auto;" +
+      "padding:4px 6px 4px 12px;font:inherit;font-size:14px;line-height:1.35;" +
+      "color:var(--gafa-color-text,var(--sdk-text-color,var(--gafa-banner-text,CanvasText)));" +
+      "background:var(--gafa-color-surface,var(--sdk-background-color,var(--gafa-banner-surface,Canvas)));" +
+      "border:1px solid var(--gafa-color-border,var(--sdk-border-color,var(--gafa-banner-border,currentColor)));" +
+      "border-inline-start:4px solid var(--gafa-color-accent,var(--gafa-banner-accent,currentColor));" +
+      "border-radius:var(--gafa-radius-md,16px)";
+    if (theme.colorScheme === "light" || theme.colorScheme === "dark") banner.style.colorScheme = theme.colorScheme;
+    [
+      ["text", colors.text],
+      ["surface", colors.surface || colors.background],
+      ["border", colors.border],
+      ["accent", colors.accent || colors.brand || colors.primary],
+    ].forEach(function (entry) {
+      if (typeof entry[1] === "string") banner.style.setProperty("--gafa-banner-" + entry[0], entry[1]);
+    });
 
     var content = document.createElement("div");
-    content.style.cssText = "flex:1;min-width:0;padding-inline-start:4px";
+    content.style.cssText = "flex:1;min-width:0";
     var title = document.createElement("strong");
-    title.style.cssText = "display:block;font-size:1rem";
     title.textContent = copy.title;
+    title.style.fontSize = "15px";
     content.appendChild(title);
-    if (!android) {
-      var instruction = document.createElement("p");
-      instruction.style.cssText = "margin:2px 0 0;color:inherit";
-      instruction.textContent = ios ? copy.ios : copy.other;
-      content.appendChild(instruction);
-    }
     banner.appendChild(content);
+    var location = window.location;
+    var isIOS = /\b(?:iPhone|iPad|iPod)\b/i.test(ua) ||
+      (/\bMacintosh\b/i.test(ua) && window.navigator.maxTouchPoints > 1);
+    var android = /\bAndroid\b/i.test(ua) && /^https?:$/.test(location.protocol) && location.host;
     if (android) {
-      var chrome = document.createElement("a");
-      var location = window.location;
-      chrome.href = "intent://" + location.host + location.pathname + location.search + location.hash +
+      var action = document.createElement("a");
+      action.href = "intent://" + location.host + location.pathname +
         "#Intent;scheme=" + location.protocol.slice(0, -1) + ";package=com.android.chrome;end";
-      chrome.textContent = copy.chrome;
-      chrome.style.cssText = "display:inline-flex;align-items:center;min-width:44px;min-height:44px;" +
-        "box-sizing:border-box;flex:0 0 auto;padding:0 8px;font-weight:600;text-decoration:none;" +
-        "border:1px solid var(--gafa-color-primary, var(--gafa-banner-brand, currentColor));" +
-        "border-radius:var(--gafa-radius-md, 16px);" +
-        "background-color:var(--gafa-color-primary, ButtonFace);color:var(--gafa-color-primary-text, ButtonText);";
-      banner.appendChild(chrome);
+      action.textContent = copy.android;
+      action.style.cssText = "display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;" +
+        "max-width:44%;padding:0 9px;text-align:center;color:inherit;border:1px solid currentColor;" +
+        "border-radius:8px;font-weight:600";
+      banner.appendChild(action);
+    } else {
+      var instruction = document.createElement("p");
+      instruction.textContent = isIOS ? copy.ios : copy.generic;
+      instruction.style.margin = "2px 0 0";
+      content.appendChild(instruction);
     }
 
     var close = document.createElement("button");
     close.type = "button";
+    close.setAttribute("aria-label", copy.close);
     close.textContent = "×";
-    close.setAttribute("aria-label", copy.dismiss);
-    close.style.cssText = "display:inline-grid;place-items:center;min-width:44px;min-height:44px;" +
-      "padding:0;color:inherit;background:transparent;border:1px solid currentColor;" +
-      "border-radius:var(--gafa-radius-md, 16px);font-size:20px;cursor:pointer;";
-    close.addEventListener("click", dismissBanner);
+    close.style.cssText = "min-width:44px;min-height:44px;cursor:pointer;padding:0;" +
+      "color:inherit;background:none;border:0;font:inherit;font-size:24px;line-height:1";
     banner.appendChild(close);
-    banner.addEventListener("keydown", function (event) {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        dismissBanner();
-      }
+    function checkOptOut() {
+      var currentSdk = window.GafaThemeSDK;
+      return isBrowserBannerDisabled(options, currentSdk && currentSdk.config);
+    }
+    var observer = new MutationObserver(function () {
+      if (
+        !host.isConnected ||
+        !hasSdkMountPoint() ||
+        sdkHasMounted() ||
+        checkOptOut() ||
+        html.hasAttribute(BANNER_DISMISS_ATTR)
+      ) remove();
     });
-    (document.body || document.documentElement).appendChild(banner);
-    positionAboveBottomNavigation();
-    visibleBannerTimer = window.setInterval(function () {
-      clearTimeoutBanner();
-      if (banner) positionAboveBottomNavigation();
-    }, 250);
+    function onStorage(event) {
+      if (event.key !== BANNER_DISMISS_KEY || event.newValue !== "1") return;
+      try {
+        if (event.storageArea === window.sessionStorage) remove();
+      } catch (e) {}
+    }
+    function remove() {
+      observer.disconnect();
+      window.removeEventListener("storage", onStorage);
+      window.clearInterval(optOutTimer);
+      stopWatchingDock();
+      host.remove();
+    }
+    function dismiss() {
+      rememberBannerDismissal();
+      // Remember the dismissal on this page even when storage and cookies fail.
+      html.setAttribute(BANNER_DISMISS_ATTR, "");
+      remove();
+    }
+    close.addEventListener("click", dismiss);
+    banner.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") dismiss();
+    });
+    host.appendChild(banner);
+    document.body.appendChild(host);
+    var stopWatchingDock = watchBottomDock(host);
+    window.addEventListener("storage", onStorage);
+    var optOutTimer = window.setInterval(function () {
+      var currentSdk = window.GafaThemeSDK;
+      if (window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ === true ||
+          (currentSdk && currentSdk.config && currentSdk.config.disableOpenInBrowserBanner === true)) remove();
+    }, 2000);
+    observer.observe(html, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: [BANNER_DISMISS_ATTR, DISABLE_BANNER_ATTR],
+    });
+    return true;
   }
 
-  function dismissBanner() {
-    var expires = String(Date.now() + dismissSeconds * 1000);
-    document.documentElement.setAttribute(dismissedAttr, expires);
-    try {
-      window.sessionStorage.setItem(dismissKey, expires);
-    } catch (e) {}
-    try {
-      document.cookie = dismissCookie + "; Path=/; Max-Age=" + dismissSeconds + "; SameSite=Lax";
-    } catch (e) {}
-    stopWatchingMount();
+  function startBrowserBanner() {
+    if (!hasSdkMountPoint() || sdkHasMounted() || showBrowserBanner(false)) return;
+    if (isInAppBrowser(window.navigator.userAgent)) {
+      window.setTimeout(function () { showBrowserBanner(true); }, 9000);
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", startBrowserBanner, { once: true });
+  } else {
+    startBrowserBanner();
   }
 
   function insert(src, onerror) {

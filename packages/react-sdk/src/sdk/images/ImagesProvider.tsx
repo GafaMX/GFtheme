@@ -1,5 +1,5 @@
-import { safeStorage } from "../storage/safeStorage";
 import React, { createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore } from "react";
+import { safeStorage } from "../storage/safeStorage";
 import {
   buildThumbnailUrl,
   canBuildThumbnail,
@@ -53,16 +53,13 @@ const SESSION_KEY = "gafa-sdk-image-transforms";
 let support: TransformSupport | undefined;
 const listeners = new Set<() => void>();
 
-function getSupport(): TransformSupport {
-  if (!support) {
-    const stored = safeStorage.getItem("session", SESSION_KEY);
-    support = stored === "ok" || stored === "unsupported" ? stored : "unknown";
-  }
-  return support;
+function readStoredSupport(): TransformSupport {
+  const stored = safeStorage.getItem("session", SESSION_KEY);
+  return stored === "ok" || stored === "unsupported" ? stored : "unknown";
 }
 
 function setSupport(next: TransformSupport) {
-  if (getSupport() === next) return;
+  if (support === next) return;
   support = next;
   safeStorage.setItem("session", SESSION_KEY, next);
   listeners.forEach((listener) => listener());
@@ -78,7 +75,7 @@ function subscribe(listener: () => void) {
 export function useTransformSupport(): TransformSupport {
   return useSyncExternalStore(
     subscribe,
-    getSupport,
+    () => (support ??= readStoredSupport()),
     () => "unknown" as const,
   );
 }
@@ -172,7 +169,7 @@ export function RemoteImage({
 
   const handleError = useCallback(
     (event: React.SyntheticEvent<HTMLImageElement>) => {
-      if (thumbnailUrl && getSupport() !== "ok") {
+      if (thumbnailUrl && support !== "ok") {
         // La zona no tiene Transformations: se apaga para toda la sesion y esta
         // misma imagen se vuelve a pintar con su respaldo.
         setSupport("unsupported");

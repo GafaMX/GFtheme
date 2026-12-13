@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { fireEvent, waitFor } from "@testing-library/react";
+import { fireEvent, waitFor as waitForDom } from "@testing-library/react";
 import { createGafaSdk, type GafaSdk } from "../runtime";
+import { safeStorage } from "../storage/safeStorage";
 import { themePreferenceStorageKey } from "../theme/theme";
 import { DEMO_CONCIERGE_CONFIG, FITSPIN_CONCIERGE_CONFIG } from "./fixtures";
 import { resolveConciergeConfig } from "./mount";
@@ -8,6 +9,10 @@ import { resolveConciergeConfig } from "./mount";
 const CONFIG = { apiBaseUrl: "https://example.gafa.fit", companyId: 1, publicClientId: "demo-client" };
 
 let sdk: GafaSdk | null = null;
+
+function waitFor<T>(assertion: () => T): Promise<T> {
+  return waitForDom(assertion, { timeout: 3_000 });
+}
 
 function boot(): GafaSdk {
   sdk = createGafaSdk(CONFIG, { useMockClient: true });
@@ -18,8 +23,8 @@ afterEach(() => {
   sdk?.unmountAll();
   sdk = null;
   document.body.innerHTML = "";
-  localStorage.removeItem(themePreferenceStorageKey("1:demo-client"));
-  localStorage.removeItem(themePreferenceStorageKey("8801:demo-client"));
+  safeStorage.removeItem("local", themePreferenceStorageKey("1:demo-client"));
+  safeStorage.removeItem("local", themePreferenceStorageKey("8801:demo-client"));
 });
 
 describe("sdk.concierge.mount", () => {

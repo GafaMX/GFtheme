@@ -28,7 +28,13 @@ export type SdkTracker = {
 
 const SESSION_KEY = "gafa-sdk:hub-session";
 const USER_KEY = "gafa-sdk:hub-user";
-const USER_PROFILE_KEY = "gafa-sdk:hub-profile";
+const LEGACY_PROFILE_KEY = "gafa-sdk:hub-profile";
+// The Hub directory uses identity from logins and reservations for loyalty.
+const PROFILE_EVENTS = new Set<SdkAnalyticsEvent["event"]>([
+  "auth.login_succeeded",
+  "reservation.confirmed",
+  "reservation.waitlisted",
+]);
 
 function readSessionId(): string {
   const existing = safeStorage.getItem("session", SESSION_KEY);
@@ -56,8 +62,9 @@ export function createSdkTracker(config: TrackerConfig): SdkTracker {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const sdkVersion = config.sdkVersion ?? SDK_VERSION;
   let userId = readStoredUserId();
-  let userName = readStoredProfile().name;
-  let userEmail = readStoredProfile().email;
+  let userName: string | null = null;
+  let userEmail: string | null = null;
+  storageRemove(LEGACY_PROFILE_KEY);
 
   function enqueue(input: TrackInput) {
     if (!enabled) return;
@@ -66,8 +73,12 @@ export function createSdkTracker(config: TrackerConfig): SdkTracker {
         ? { host: window.location.hostname, path: window.location.pathname }
         : { host: null, path: null };
     const props = { ...(input.props ?? {}) };
-    if (userName) props.user_name = userName;
-    if (userEmail) props.user_email = userEmail;
+    delete props.user_name;
+    delete props.user_email;
+    if (PROFILE_EVENTS.has(input.event)) {
+      if (userName) props.user_name = userName;
+      if (userEmail) props.user_email = userEmail;
+    }
     queue.push({
       event: input.event,
       ts: new Date().toISOString(),
@@ -80,7 +91,7 @@ export function createSdkTracker(config: TrackerConfig): SdkTracker {
       sdk_version: sdkVersion,
       host: page.host,
       path: page.path,
-      props: Object.keys(props).length ? props : input.props,
+      props: Object.keys(props).length ? props : undefined,
     });
     if (queue.length >= 8) {
       flush();
@@ -124,22 +135,24 @@ export function createSdkTracker(config: TrackerConfig): SdkTracker {
   }
 
   function applyUser(next: HubUser) {
+    if (userId !== next.id || next.id === null) {
+      userName = null;
+      userEmail = null;
+    }
     userId = next.id;
+    if (next.id === null) {
+      storageRemove(USER_KEY);
+      for (const event of queue) {
+        if (!event.props) continue;
+        delete event.props.user_name;
+        delete event.props.user_email;
+      }
+      return;
+    }
+
     if (next.name !== undefined) userName = next.name?.trim() || null;
     if (next.email !== undefined) userEmail = next.email?.trim() || null;
-    try {
-      if (next.id == null) {
-        storageRemove(USER_KEY);
-        storageRemove(USER_PROFILE_KEY);
-        userName = null;
-        userEmail = null;
-      } else {
-        storageSet(USER_KEY, String(next.id));
-        storageSet(USER_PROFILE_KEY, JSON.stringify({ name: userName, email: userEmail }));
-      }
-    } catch {
-      // ignore
-    }
+    storageSet(USER_KEY, String(next.id));
   }
 
   return {
@@ -181,7 +194,9 @@ function storageGet(key: string): string | null {
 }
 
 function storageSet(key: string, value: string): void {
-  if (!safeStorage.setItem("local", key, value)) safeStorage.setItem("session", key, value);
+  if (!safeStorage.setItem("local", key, value)) {
+    safeStorage.setItem("session", key, value);
+  }
 }
 
 function storageRemove(key: string): void {
@@ -193,18 +208,4 @@ function readStoredUserId(): number | null {
   const raw = storageGet(USER_KEY);
   const id = raw ? Number(raw) : NaN;
   return Number.isFinite(id) && id > 0 ? id : null;
-}
-
-function readStoredProfile(): { name: string | null; email: string | null } {
-  const raw = storageGet(USER_PROFILE_KEY);
-  if (!raw) return { name: null, email: null };
-  try {
-    const parsed = JSON.parse(raw) as { name?: unknown; email?: unknown };
-    return {
-      name: typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim() : null,
-      email: typeof parsed.email === "string" && parsed.email.trim() ? parsed.email.trim() : null,
-    };
-  } catch {
-    return { name: null, email: null };
-  }
 }

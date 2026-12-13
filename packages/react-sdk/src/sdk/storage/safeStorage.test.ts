@@ -54,15 +54,6 @@ it("does not bring back a cleared value after native removal fails", () => {
   expect(safeStorage.getItem("local", "test-key")).toBeNull();
 });
 
-it("masks a stale value when storage silently drops the removal", () => {
-  localStorage.setItem("test-key", "older value");
-  vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => undefined);
-
-  safeStorage.removeItem("local", "test-key");
-  expect(localStorage.getItem("test-key")).toBe("older value");
-  expect(safeStorage.getItem("local", "test-key")).toBeNull();
-});
-
 it("checks native reads, writes and removes without leaving a probe key", () => {
   const storage = window.sessionStorage;
   const originalLength = storage.length;

@@ -112,7 +112,7 @@ export const sdkConfigSchema = z
     clientSecret: z.string().optional(),
     brandId: z.union([z.string(), z.number()]).transform(Number).optional(),
     tokenMovil: z.string().nullable().optional(),
-    /** Opt out of the browser notice for app-only embeds. */
+    /** Opt out in native app WebViews that do not advertise TOKENMOVIL. */
     disableOpenInBrowserBanner: z.boolean().optional(),
     captchaProvider: z.enum(["recaptcha-v3", "turnstile"]).default("recaptcha-v3"),
     // Vacío / ausente / solo una de las dos: parseGafaSdkConfig pone el par

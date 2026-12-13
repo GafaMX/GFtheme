@@ -81,6 +81,16 @@ de overlays ni `MutationObserver`.
 
 **HTML / Webflow / otro:** el mismo `<script src>` + `data-gf-options` + contenedores.
 
+## Navegadores dentro de aplicaciones
+
+Si Instagram, Facebook u otro navegador integrado bloquea el almacenamiento web, el calendario y el SDK siguen funcionando. La sesión de acceso, las preferencias y otros datos del SDK se guardan en memoria para la página actual. Al recargar, es posible que tengas que iniciar sesión de nuevo.
+
+El aviso «Abrir en tu navegador» aparece en páginas con widgets del SDK cuando falla la prueba de almacenamiento. Si el almacenamiento funciona, el loader solo muestra el aviso en Instagram o Facebook/Messenger cuando no se ha montado ningún widget en nueve segundos. El aviso usa el idioma del estudio. En Android ofrece abrir la página en Chrome. En iPhone y iPad indica cómo abrirla en Safari.
+
+Al cerrar el aviso, se elimina de la página y se guarda la cookie propia `buq_aviso_navegador` durante 24 horas. El SDK también recuerda el cierre en la página actual y en el almacenamiento de sesión cuando está disponible. La barra se ubica encima de `.aw-tabs`, `[data-buq-dock]` y la navegación fija inferior. Usa `data-gafa-bottom-dock` para identificar otras barras fijas.
+
+Si buq-app o una app de estudio comparte la URL con el sitio público, inyecta `window.__GAFA_DISABLE_OPEN_IN_BROWSER_BANNER__ = true;` en el WebView junto con el token de SSO. Un UserScript al inicio del documento evita que aparezca el aviso durante el arranque. Las páginas exclusivas de la app pueden incluir `"disableOpenInBrowserBanner": true` en el JSON de `data-gf-options` o `data-gafa-options`, agregar `data-buq-disable-open-in-browser-banner` al script del embed o pasar `disableOpenInBrowserBanner: true` a `createGafaSdk`.
+
 ## Entornos de API
 
 | `BUQ_ENV` | API | Para qué |

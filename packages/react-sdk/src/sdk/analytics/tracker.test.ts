@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSdkTracker, type HubUser, type SdkTracker } from "./tracker";
+import { safeStorage } from "../storage/safeStorage";
 import { instrumentClient } from "./instrumentClient";
 import type { GafaClient } from "../client/types";
 import type { TrackInput } from "./events";
@@ -33,6 +34,9 @@ function fakeTracker() {
 describe("sdk tracker", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    safeStorage.removeItem("local", "gafa-sdk:hub-user");
+    safeStorage.removeItem("session", "gafa-sdk:hub-user");
     sessionStorage.clear();
     localStorage.clear();
   });
@@ -95,12 +99,55 @@ describe("sdk tracker", () => {
     expect(body.events[0].props).toMatchObject({ user_name: "Ana Ruiz", user_email: "ana@fitspin.mx" });
   });
 
-  it("recuerda nombre y correo en localStorage para otra pestaña", () => {
-    const first = createSdkTracker({ hubUrl: "https://hub.buq.partners", companyId: 80 });
-    first.setUser({ id: 44, name: "Ana Ruiz", email: "ana@fitspin.mx" });
-    sessionStorage.clear();
-    const second = createSdkTracker({ hubUrl: "https://hub.buq.partners", companyId: 80 });
-    expect(second.getUser()).toMatchObject({ id: 44, name: "Ana Ruiz", email: "ana@fitspin.mx" });
+  it.each([false, true])("keeps names and emails out of storage and heartbeat (blocked local: %s)", (blocked) => {
+    const config = { hubUrl: "https://hub.buq.partners", companyId: 80 };
+    const local = window.localStorage;
+    const legacyProfile = JSON.stringify({ name: "Old Name", email: "old@example.org" });
+    const storage = blocked ? sessionStorage : local;
+    storage.setItem("gafa-sdk:hub-profile", legacyProfile);
+    if (blocked) vi.spyOn(window, "localStorage", "get").mockReturnValue(null as unknown as Storage);
+
+    const fetchMock = vi.fn((_url, _init: RequestInit) => Promise.resolve(new Response(null, { status: 204 })));
+    vi.stubGlobal("fetch", fetchMock);
+    const tracker = createSdkTracker(config);
+    expect(tracker.getUser()).toEqual({ id: null, name: null, email: null });
+    tracker.setUser({ id: 44, name: "Ana Ruiz", email: "ana@example.org" });
+    tracker.track({ event: "widget.mounted", props: { user_name: "Ana Ruiz", user_email: "ana@example.org" } });
+    tracker.heartbeat(["meetings-calendar"]);
+
+    expect(local.getItem("gafa-sdk:hub-profile")).toBeNull();
+    expect(sessionStorage.getItem("gafa-sdk:hub-profile")).toBeNull();
+    expect(createSdkTracker(config).getUser()).toEqual({ id: 44, name: null, email: null });
+    const body = String(fetchMock.mock.calls[0][1].body);
+    expect(body).toContain("sdk.heartbeat");
+    expect(body).not.toMatch(/user_name|user_email|Ana Ruiz|ana@example.org/);
+
+    tracker.setUserId(null);
+    expect(tracker.getUser()).toEqual({ id: null, name: null, email: null });
+  });
+
+  it("drops a pending profile and queued identity when the user logs out", async () => {
+    const fetchMock = vi.fn((_url, _init: RequestInit) => Promise.resolve(new Response(null, { status: 204 })));
+    vi.stubGlobal("fetch", fetchMock);
+    const tracker = createSdkTracker({ hubUrl: "https://hub.buq.partners", companyId: 80 });
+    const profile = { id: 44, name: "Ana Ruiz", email: "ana@example.org" };
+    let resolveProfile!: (value: typeof profile) => void;
+    const client = {
+      getProfile: () => new Promise<typeof profile>((resolve) => { resolveProfile = resolve; }),
+      logout: vi.fn(),
+    } as unknown as GafaClient;
+
+    tracker.setUser(profile);
+    tracker.track({ event: "reservation.confirmed" });
+    const wrapped = instrumentClient(client, tracker);
+    const pending = wrapped.getProfile();
+    wrapped.logout();
+    resolveProfile(profile);
+    await pending;
+
+    expect(tracker.getUser()).toEqual({ id: null, name: null, email: null });
+    tracker.heartbeat(["meetings-calendar"]);
+    expect(String(fetchMock.mock.calls[0][1].body)).not.toMatch(/user_name|user_email|Ana Ruiz|ana@example.org/);
   });
 
   it("envuelve login y reserva sin cambiar el resultado", async () => {
