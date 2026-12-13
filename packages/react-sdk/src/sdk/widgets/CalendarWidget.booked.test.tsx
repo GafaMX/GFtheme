@@ -167,7 +167,7 @@ describe("Reservado con Cancelar", () => {
     click(opener);
     expect(within(sheet()).getByText("Tus lugares")).toBeTruthy();
     expect(within(sheet()).getAllByRole("listitem")).toHaveLength(2);
-    expect(within(sheet()).getByText(/24 de noviembre.*16:00/)).toBeTruthy();
+    expect(within(sheet()).getByText(/24 de noviembre.*04:00 p\.m\./)).toBeTruthy();
     click(within(sheet()).getByRole("button", { name: "Cancelar los 2 lugares" }));
     expect(confirm().getAttribute("aria-label")).toBe("¿Cancelar tus 2 lugares?");
     expect(within(confirm()).getByText("Se cancelarán los lugares 4 y 7")).toBeTruthy();

@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { parseGafaSdkConfig } from "../config";
+import { resolveSdkLocale } from "../locale";
 import { formatCatalogAmount, formatMoney, prefixForCurrencyCode, resolveMoneyCurrency } from "./money";
 
 describe("resolveMoneyCurrency", () => {
@@ -49,6 +51,18 @@ describe("formatCatalogAmount", () => {
 });
 
 describe("formatMoney", () => {
+  it("usa agrupación y decimales de México para el español por defecto", () => {
+    expect(formatMoney(1343.5, "$", "", "MXN", resolveSdkLocale("es"))).toBe("$1,343.50");
+    expect(formatMoney(1343.5, "$", "", "MXN")).toBe("$1,343.50");
+    expect(parseGafaSdkConfig({ companyId: 80 }).locale).toBe("es-MX");
+  });
+
+  it("respeta el locale regional explícito y usa el idioma como respaldo", () => {
+    expect(parseGafaSdkConfig({ companyId: 80, language: "es", locale: "es-GT" }).locale).toBe("es-GT");
+    expect(parseGafaSdkConfig({ companyId: 80, language: "fr", locale: "fr-CA" }).locale).toBe("fr-CA");
+    expect(resolveSdkLocale("invalid_locale", "es")).toBe("es-MX");
+  });
+
   it("el total del carrito puede ir sin sufijo ISO", () => {
     expect(formatMoney(575, "Q", "")).toBe("Q575");
     expect(formatMoney(575, "Q", "GTQ")).toBe("Q575 GTQ");

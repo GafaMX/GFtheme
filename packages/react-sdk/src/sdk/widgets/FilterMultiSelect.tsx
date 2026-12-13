@@ -14,6 +14,7 @@ export type FilterMultiSelectProps = {
   /** Nombre estable para tests y analytics (`service`, `staff`). */
   name?: string;
   allLabel?: string;
+  noMatchesLabel?: string;
   options: FilterMultiOption[];
   selectedIds: number[];
   onChange(ids: number[]): void;
@@ -44,6 +45,7 @@ export function FilterMultiSelect({
   label,
   name,
   allLabel = "Todos",
+  noMatchesLabel = "Sin coincidencias",
   options,
   selectedIds,
   onChange,
@@ -206,7 +208,7 @@ export function FilterMultiSelect({
               );
             })}
             {visibleOptions.length === 0 ? (
-              <p className="gafa-multiselect__empty">Sin coincidencias</p>
+              <p className="gafa-multiselect__empty">{noMatchesLabel}</p>
             ) : null}
           </div>
         </div>

@@ -1,3 +1,5 @@
+import { resolveSdkLocale } from "../locale";
+
 export type MoneyCurrency = {
   prefix: string;
   suffix: string;
@@ -72,7 +74,7 @@ export function currencySymbolGoesAfter(prefix: string, code = ""): boolean {
 }
 
 export function formatMoney(amount: number, prefix = "$", suffix = "", code = "", locale?: string): string {
-  const formatted = new Intl.NumberFormat(locale, {
+  const formatted = new Intl.NumberFormat(resolveSdkLocale(locale), {
     minimumFractionDigits: amount % 1 === 0 ? 0 : 2,
     maximumFractionDigits: 2,
   }).format(amount);

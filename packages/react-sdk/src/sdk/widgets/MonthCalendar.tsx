@@ -5,6 +5,7 @@ export type MonthCalendarProps = {
   /** Día seleccionado (YYYY-MM-DD). */
   selectedIso?: string;
   locale?: string;
+  labels?: { prevMonth: string; nextMonth: string; month: string; year: string };
   /** Mes que se abre cuando no hay día seleccionado. */
   initialMonth?: Date;
   minIso?: string;
@@ -28,6 +29,7 @@ export type MonthCalendarProps = {
 export function MonthCalendar({
   selectedIso,
   locale = "es",
+  labels = { prevMonth: "Mes anterior", nextMonth: "Mes siguiente", month: "Mes", year: "Año" },
   initialMonth,
   minIso = "0000-01-01",
   maxIso = "9999-12-31",
@@ -83,7 +85,7 @@ export function MonthCalendar({
           type="button"
           disabled={!canPrevMonth}
           onClick={() => setMonthCursor(prevMonth)}
-          aria-label="Mes anterior"
+          aria-label={labels.prevMonth}
         >
           <Chevron direction="left" />
         </button>
@@ -91,7 +93,7 @@ export function MonthCalendar({
         {navigation === "select" ? (
           <div className="gafa-datepicker__selects">
             <select
-              aria-label="Mes"
+              aria-label={labels.month}
               className="gafa-datepicker__select"
               value={monthCursor.getMonth()}
               onChange={(event) =>
@@ -105,7 +107,7 @@ export function MonthCalendar({
               ))}
             </select>
             <select
-              aria-label="Año"
+              aria-label={labels.year}
               className="gafa-datepicker__select"
               value={monthCursor.getFullYear()}
               onChange={(event) => setMonthCursor(new Date(Number(event.target.value), monthCursor.getMonth(), 1))}
@@ -126,7 +128,7 @@ export function MonthCalendar({
           type="button"
           disabled={!canNextMonth}
           onClick={() => setMonthCursor(nextMonth)}
-          aria-label="Mes siguiente"
+          aria-label={labels.nextMonth}
         >
           <Chevron direction="right" />
         </button>

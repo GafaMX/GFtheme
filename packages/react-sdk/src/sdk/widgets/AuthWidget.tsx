@@ -4,6 +4,8 @@ import type { CustomField, CustomFieldValues, GafaClient } from "../client/types
 import { createCaptchaProvider, type CaptchaProvider } from "../captcha/CaptchaProvider";
 import { showToast } from "../toast/toastStore";
 import { ToastHost } from "../toast/ToastHost";
+import { authCopy, type AuthCopy } from "./authCopy";
+import { parseSdkLang } from "./bookedMeeting";
 import { WidgetShell } from "./WidgetShell";
 import { CustomFieldInput } from "./CustomFieldInput";
 import {
@@ -27,6 +29,7 @@ export type AuthWidgetProps = {
   client?: GafaClient;
   captcha?: CaptchaProvider;
   initialView?: AuthView;
+  language?: string;
   /** Marca cuyos campos especiales de registro hay que pedir. */
   brandSlug?: string;
   baseUrl?: string;
@@ -42,22 +45,24 @@ export type AuthWidgetProps = {
 
 type FormStatus = "idle" | "submitting" | "success" | "error";
 
-function stageTitle(stage: AuthStage): string {
-  if (stage === "register") return "Crea tu cuenta";
-  if (stage === "password-recovery") return "Recupera tu contraseña";
-  if (stage === "password-reset") return "Elige tu nueva contraseña";
-  return "Inicia sesión";
+function stageTitle(stage: AuthStage, copy: AuthCopy): string {
+  if (stage === "register") return copy.registerTitle;
+  if (stage === "password-recovery") return copy.recoverTitle;
+  if (stage === "password-reset") return copy.resetTitle;
+  return copy.loginTitle;
 }
 
 export function AuthWidget({
   client,
   captcha,
   initialView = "login",
+  language,
   brandSlug,
   hideHeader,
   onStageChange,
   onAuthenticated,
 }: AuthWidgetProps) {
+  const copy = authCopy[parseSdkLang(language)];
   const [resetLink, setResetLink] = useState(readPasswordResetLink);
   const [view, setView] = useState(initialView);
   const formView = view === "profile" ? "login" : view;
@@ -76,12 +81,13 @@ export function AuthWidget({
   /** Sin header propio el título lo pone el contenedor. */
   const header = hideHeader
     ? {}
-    : { eyebrow: "Cuenta", title: stageTitle(stage), description: resetLink?.email };
+    : { eyebrow: copy.account, title: stageTitle(stage, copy), description: resetLink?.email };
 
   if (resetLink) {
     return (
       <WidgetShell {...header}>
         <PasswordResetForm
+          copy={copy}
           client={client}
           token={resetLink.token}
           email={resetLink.email}
@@ -98,10 +104,10 @@ export function AuthWidget({
   if (formView === "password-recovery") {
     return (
       <WidgetShell {...header}>
-        <PasswordRecoveryForm client={client} />
+        <PasswordRecoveryForm copy={copy} client={client} />
         <p className="gafa-auth-links">
           <button className="gafa-auth-link" type="button" onClick={() => setView("login")}>
-            ← Volver a iniciar sesión
+            {copy.back}
           </button>
         </p>
       </WidgetShell>
@@ -113,40 +119,40 @@ export function AuthWidget({
       {/* Prueba: solo login/registro. Recuperar contraseña sigue con el banner. */}
       <ToastHost />
       {/* Dos opciones claras; la activa se pinta con el color de marca. */}
-      <div className="gafa-sdk-auth-tabs" role="tablist" aria-label="Iniciar sesión o crear cuenta">
+      <div className="gafa-sdk-auth-tabs" role="tablist" aria-label={copy.tabs}>
         <button type="button" aria-pressed={formView === "login"} onClick={() => setView("login")}>
-          Iniciar sesión
+          {copy.login}
         </button>
         <button type="button" aria-pressed={formView === "register"} onClick={() => setView("register")}>
-          Crear cuenta
+          {copy.register}
         </button>
       </div>
 
       {formView === "login" ? (
         <>
-          <LoginForm client={client} onAuthenticated={onAuthenticated} />
+          <LoginForm copy={copy} client={client} onAuthenticated={onAuthenticated} />
           {SHOW_SOCIAL_AUTH ? <SocialAuthButtons /> : null}
           <p className="gafa-auth-links">
             <button className="gafa-auth-link" type="button" onClick={() => setView("password-recovery")}>
-              ¿Olvidaste tu contraseña?
+              {copy.forgot}
             </button>
             <span>
-              ¿No tienes cuenta?{" "}
+              {copy.noAccount}{" "}
               <button className="gafa-auth-link gafa-auth-link--strong" type="button" onClick={() => setView("register")}>
-                Regístrate
+                {copy.signUp}
               </button>
             </span>
           </p>
         </>
       ) : (
         <>
-          <RegisterForm client={client} captcha={captcha} brandSlug={brandSlug} onAuthenticated={onAuthenticated} />
+          <RegisterForm copy={copy} client={client} captcha={captcha} brandSlug={brandSlug} onAuthenticated={onAuthenticated} />
           {SHOW_SOCIAL_AUTH ? <SocialAuthButtons /> : null}
           <p className="gafa-auth-links">
             <span>
-              ¿Ya tienes cuenta?{" "}
+              {copy.haveAccount}{" "}
               <button className="gafa-auth-link gafa-auth-link--strong" type="button" onClick={() => setView("login")}>
-                Inicia sesión
+                {copy.loginTitle}
               </button>
             </span>
           </p>
@@ -227,16 +233,16 @@ function FacebookIcon() {
   );
 }
 
-function LoginForm({ client, onAuthenticated }: { client?: GafaClient; onAuthenticated?: () => void }) {
+function LoginForm({ copy, client, onAuthenticated }: { copy: AuthCopy; client?: GafaClient; onAuthenticated?: () => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [status, setStatus] = useState<FormStatus>("idle");
-  const { fieldErrors, formProps } = useSpanishValidation();
+  const { fieldErrors, formProps } = useAuthValidation(copy);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!event.currentTarget.checkValidity()) {
-      toastInvalidAuthForm(event.currentTarget);
+      toastInvalidAuthForm(event.currentTarget, copy);
       return;
     }
     if (!client) return;
@@ -249,14 +255,14 @@ function LoginForm({ client, onAuthenticated }: { client?: GafaClient; onAuthent
       onAuthenticated?.();
     } catch (err) {
       setStatus("error");
-      showToast(err instanceof Error ? err.message : "No pudimos iniciar sesion.", "error");
+      showToast(err instanceof Error ? err.message : copy.loginError, "error");
     }
   }
 
   return (
     <form className="gafa-sdk-form" onSubmit={handleSubmit} {...formProps}>
       <FloatField
-        label="Email"
+        label={copy.email}
         name="email"
         type="email"
         value={email}
@@ -265,7 +271,7 @@ function LoginForm({ client, onAuthenticated }: { client?: GafaClient; onAuthent
         error={fieldErrors.email}
       />
       <FloatField
-        label="Contraseña"
+        label={copy.password}
         name="password"
         type="password"
         value={password}
@@ -274,10 +280,10 @@ function LoginForm({ client, onAuthenticated }: { client?: GafaClient; onAuthent
         error={fieldErrors.password}
       />
 
-      {status === "success" ? <p className="gafa-sdk-state gafa-sdk-state--success">Sesión iniciada.</p> : null}
+      {status === "success" ? <p className="gafa-sdk-state gafa-sdk-state--success">{copy.signedIn}</p> : null}
 
       <button className="gafa-sdk-button" type="submit" disabled={!client || status === "submitting"}>
-        {status === "submitting" ? "Entrando..." : "Entrar"}
+        {status === "submitting" ? copy.signingIn : copy.submit}
       </button>
     </form>
   );
@@ -303,39 +309,37 @@ function FloatField({
 }
 
 /** Un solo resumen; los campos solo se marcan en rojo. */
-function validationSummaryFromMessages(messages: string[]): string | null {
+function validationSummaryFromMessages(messages: string[], copy: AuthCopy): string | null {
   if (messages.length === 0) return null;
   const unique = Array.from(new Set(messages));
-  if (unique.length === 1 && unique[0] !== "Este campo es obligatorio.") return unique[0];
-  return messages.length === 1 ? "Completa el campo marcado en rojo." : "Completa los campos marcados en rojo.";
-}
-
-function validationSummary(fieldErrors: Record<string, string>): string | null {
-  return validationSummaryFromMessages(Object.values(fieldErrors));
+  if (unique.length === 1 && unique[0] !== copy.required) return unique[0];
+  return messages.length === 1 ? copy.completeOne : copy.completeMany;
 }
 
 /** Tras checkValidity(): los bordes ya quedaron en rojo; el texto va al toast. */
-function toastInvalidAuthForm(form: HTMLFormElement) {
+function toastInvalidAuthForm(form: HTMLFormElement, copy: AuthCopy) {
   const invalid = Array.from(form.elements).filter(
     (el): el is HTMLInputElement | HTMLSelectElement =>
       (el instanceof HTMLInputElement || el instanceof HTMLSelectElement) &&
       Boolean(el.name) &&
       !el.validity.valid,
   );
-  const summary = validationSummaryFromMessages(invalid.map(spanishValidationMessage));
+  const summary = validationSummaryFromMessages(invalid.map((control) => authValidationMessage(control, copy)), copy);
   if (summary) showToast(summary, "error");
 }
 
 function FormAlert({
+  copy,
   fieldErrors,
   status,
   error,
 }: {
+  copy: AuthCopy;
   fieldErrors: Record<string, string>;
   status: FormStatus;
   error?: string;
 }) {
-  const summary = validationSummary(fieldErrors) ?? (status === "error" ? error : null);
+  const summary = validationSummaryFromMessages(Object.values(fieldErrors), copy) ?? (status === "error" ? error : null);
   if (!summary) return null;
   return (
     <p className="gafa-sdk-state gafa-sdk-state--error" role="alert">
@@ -345,19 +349,19 @@ function FormAlert({
 }
 
 /**
- * Validacion con mensajes propios EN ESPAÑOL: los formularios usan noValidate
+ * Validación con mensajes propios: los formularios usan noValidate
  * y checkValidity() dispara eventos invalid que aqui se traducen a errores
  * inline por campo (nada de globos del navegador en ingles).
  */
-function spanishValidationMessage(control: HTMLInputElement | HTMLSelectElement): string {
+function authValidationMessage(control: HTMLInputElement | HTMLSelectElement, copy: AuthCopy): string {
   const validity = control.validity;
-  if (validity.valueMissing) return "Este campo es obligatorio.";
-  if (validity.typeMismatch && control.type === "email") return "Escribe un correo válido.";
-  if (validity.tooShort) return `Mínimo ${(control as HTMLInputElement).minLength} caracteres.`;
-  return "Revisa este campo.";
+  if (validity.valueMissing) return copy.required;
+  if (validity.typeMismatch && control.type === "email") return copy.invalidEmail;
+  if (validity.tooShort) return copy.minLength((control as HTMLInputElement).minLength);
+  return copy.invalidField;
 }
 
-function useSpanishValidation() {
+function useAuthValidation(copy: AuthCopy) {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   const formProps = {
@@ -366,7 +370,7 @@ function useSpanishValidation() {
       event.preventDefault();
       const control = event.target as HTMLInputElement;
       if (!control.name) return;
-      const message = spanishValidationMessage(control);
+      const message = authValidationMessage(control, copy);
       setFieldErrors((previous) => ({ ...previous, [control.name]: message }));
     },
     onChangeCapture: (event: React.FormEvent) => {
@@ -385,11 +389,13 @@ function useSpanishValidation() {
 }
 
 function RegisterForm({
+  copy,
   client,
   captcha,
   brandSlug,
   onAuthenticated,
 }: {
+  copy: AuthCopy;
   client?: GafaClient;
   captcha?: CaptchaProvider;
   brandSlug?: string;
@@ -402,7 +408,7 @@ function RegisterForm({
   const [passwordConfirmation, setPasswordConfirmation] = useState("");
   const [customValues, setCustomValues] = useState<CustomFieldValues>({});
   const [status, setStatus] = useState<FormStatus>("idle");
-  const { fieldErrors, setFieldErrors, formProps } = useSpanishValidation();
+  const { fieldErrors, setFieldErrors, formProps } = useAuthValidation(copy);
 
   const brandsQuery = useQuery({
     queryKey: ["auth", "brands"],
@@ -432,16 +438,16 @@ function RegisterForm({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!event.currentTarget.checkValidity()) {
-      toastInvalidAuthForm(event.currentTarget);
+      toastInvalidAuthForm(event.currentTarget, copy);
       return;
     }
     if (password !== passwordConfirmation) {
       setFieldErrors((previous) => ({
         ...previous,
-        password: "Las contraseñas no coinciden.",
-        passwordConfirmation: "Las contraseñas no coinciden.",
+        password: copy.mismatch,
+        passwordConfirmation: copy.mismatch,
       }));
-      showToast("Las contraseñas no coinciden.", "error");
+      showToast(copy.mismatch, "error");
       return;
     }
     if (!client) return;
@@ -470,14 +476,14 @@ function RegisterForm({
       onAuthenticated?.();
     } catch (err) {
       setStatus("error");
-      showToast(err instanceof Error ? err.message : "No pudimos crear tu cuenta.", "error");
+      showToast(err instanceof Error ? err.message : copy.registerError, "error");
     }
   }
 
   if (status === "success") {
     return (
       <p className="gafa-sdk-state gafa-sdk-state--success">
-        Cuenta creada, ya tienes sesión iniciada.
+        {copy.registered}
       </p>
     );
   }
@@ -486,17 +492,17 @@ function RegisterForm({
     <form className="gafa-sdk-form" onSubmit={handleSubmit} {...formProps}>
       <div className="gafa-field-row">
         <FloatField
-          label="Nombre"
+          label={copy.firstName}
           name="firstName"
           value={firstName}
           onChange={(e) => setFirstName(e.target.value)}
           required
           error={fieldErrors.firstName}
         />
-        <FloatField label="Apellido" name="lastName" value={lastName} onChange={(e) => setLastName(e.target.value)} />
+        <FloatField label={copy.lastName} name="lastName" value={lastName} onChange={(e) => setLastName(e.target.value)} />
       </div>
       <FloatField
-        label="Email"
+        label={copy.email}
         name="email"
         type="email"
         value={email}
@@ -506,7 +512,7 @@ function RegisterForm({
       />
       <div className="gafa-field-row">
         <FloatField
-          label="Contraseña"
+          label={copy.password}
           name="password"
           type="password"
           value={password}
@@ -516,7 +522,7 @@ function RegisterForm({
           error={fieldErrors.password}
         />
         <FloatField
-          label="Confirmar contraseña"
+          label={copy.confirmation}
           name="passwordConfirmation"
           type="password"
           value={passwordConfirmation}
@@ -541,7 +547,7 @@ function RegisterForm({
       )}
 
       <button className="gafa-sdk-button" type="submit" disabled={!client || status === "submitting"}>
-        {status === "submitting" ? "Creando cuenta..." : "Crear cuenta"}
+        {status === "submitting" ? copy.registering : copy.register}
       </button>
     </form>
   );
@@ -549,11 +555,13 @@ function RegisterForm({
 
 /** Paso final del "olvidé mi contraseña": setea la nueva y deja sesión iniciada. */
 function PasswordResetForm({
+  copy,
   client,
   token,
   email,
   onDone,
 }: {
+  copy: AuthCopy;
   client?: GafaClient;
   token: string;
   email: string;
@@ -563,7 +571,7 @@ function PasswordResetForm({
   const [passwordConfirmation, setPasswordConfirmation] = useState("");
   const [status, setStatus] = useState<FormStatus>("idle");
   const [error, setError] = useState<string>();
-  const { fieldErrors, setFieldErrors, formProps } = useSpanishValidation();
+  const { fieldErrors, setFieldErrors, formProps } = useAuthValidation(copy);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -571,8 +579,8 @@ function PasswordResetForm({
     if (password !== passwordConfirmation) {
       setFieldErrors((previous) => ({
         ...previous,
-        password: "Las contraseñas no coinciden.",
-        passwordConfirmation: "Las contraseñas no coinciden.",
+        password: copy.mismatch,
+        passwordConfirmation: copy.mismatch,
       }));
       return;
     }
@@ -589,15 +597,15 @@ function PasswordResetForm({
       onDone();
     } catch (err) {
       setStatus("error");
-      setError(err instanceof Error ? err.message : "No pudimos cambiar tu contraseña.");
+      setError(err instanceof Error ? err.message : copy.resetError);
     }
   }
 
   return (
     <form className="gafa-sdk-form" onSubmit={handleSubmit} {...formProps}>
-      <FormAlert fieldErrors={fieldErrors} status={status} error={error} />
+      <FormAlert copy={copy} fieldErrors={fieldErrors} status={status} error={error} />
       <FloatField
-        label="Nueva contraseña"
+        label={copy.newPassword}
         name="password"
         type="password"
         value={password}
@@ -607,7 +615,7 @@ function PasswordResetForm({
         error={fieldErrors.password}
       />
       <FloatField
-        label="Confirmar contraseña"
+        label={copy.confirmation}
         name="passwordConfirmation"
         type="password"
         value={passwordConfirmation}
@@ -617,17 +625,17 @@ function PasswordResetForm({
       />
 
       <button className="gafa-sdk-button" type="submit" disabled={!client || status === "submitting"}>
-        {status === "submitting" ? "Guardando..." : "Cambiar contraseña y entrar"}
+        {status === "submitting" ? copy.saving : copy.changePassword}
       </button>
     </form>
   );
 }
 
-function PasswordRecoveryForm({ client }: { client?: GafaClient }) {
+function PasswordRecoveryForm({ copy, client }: { copy: AuthCopy; client?: GafaClient }) {
   const [email, setEmail] = useState("");
   const [status, setStatus] = useState<FormStatus>("idle");
   const [error, setError] = useState<string>();
-  const { fieldErrors, formProps } = useSpanishValidation();
+  const { fieldErrors, formProps } = useAuthValidation(copy);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -642,19 +650,19 @@ function PasswordRecoveryForm({ client }: { client?: GafaClient }) {
       setStatus("success");
     } catch (err) {
       setStatus("error");
-      setError(err instanceof Error ? err.message : "No pudimos enviar las instrucciones.");
+      setError(err instanceof Error ? err.message : copy.sendError);
     }
   }
 
   if (status === "success") {
-    return <p className="gafa-sdk-state gafa-sdk-state--success">Listo, revisa tu correo para continuar.</p>;
+    return <p className="gafa-sdk-state gafa-sdk-state--success">{copy.sent}</p>;
   }
 
   return (
     <form className="gafa-sdk-form" onSubmit={handleSubmit} {...formProps}>
-      <FormAlert fieldErrors={fieldErrors} status={status} error={error} />
+      <FormAlert copy={copy} fieldErrors={fieldErrors} status={status} error={error} />
       <FloatField
-        label="Email"
+        label={copy.email}
         name="email"
         type="email"
         value={email}
@@ -664,7 +672,7 @@ function PasswordRecoveryForm({ client }: { client?: GafaClient }) {
       />
 
       <button className="gafa-sdk-button" type="submit" disabled={!client || status === "submitting"}>
-        {status === "submitting" ? "Enviando..." : "Enviar instrucciones"}
+        {status === "submitting" ? copy.sending : copy.send}
       </button>
     </form>
   );
