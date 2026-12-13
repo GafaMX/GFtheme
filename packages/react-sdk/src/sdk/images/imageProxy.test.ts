@@ -13,6 +13,27 @@ describe("resolveImagesConfig", () => {
     });
   });
 
+  it("usa buq.partners cuando el API se llama por el dominio propio de la marca (proxy)", () => {
+    for (const api of [
+      "https://bikla.mx/api/bikla-buq",
+      "https://coolstudio.mx/api/cool-buq/",
+      "https://havre.mx/api/havre-buq",
+      "https://drifter.mx/api/drifter-buq",
+    ]) {
+      expect(resolveImagesConfig(undefined, api)).toEqual({
+        provider: "cloudflare",
+        transformBaseUrl: "https://buq.partners",
+        allowUnoptimizedOriginals: false,
+      });
+    }
+  });
+
+  it("conserva un subdominio de buq.partners como zona", () => {
+    expect(resolveImagesConfig(undefined, "https://staging.buq.partners/api").transformBaseUrl).toBe(
+      "https://staging.buq.partners",
+    );
+  });
+
   it("ignora el path de la API: la zona es solo el origen", () => {
     expect(resolveImagesConfig(undefined, "https://buq.partners/api/v2/").transformBaseUrl).toBe(
       "https://buq.partners",
