@@ -43,9 +43,10 @@ afterEach(() => {
   useCartStore.getState().resetAfterPurchase();
   clearStoredToken();
   document.body.replaceChildren();
+  window.history.replaceState(null, "", "/");
 });
 
-it("preserves the mounted checkout and polls the same purchase after a banner opt-out re-boot", async () => {
+it.each([false, true])("preserves an in-flight checkout across re-boot (deep link: %s)", async (withDeepLink) => {
   vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("Network disabled in checkout test"); }));
   const popup = vi.spyOn(window, "open").mockReturnValue({ closed: false } as Window);
   const mock = createMockGafaClient();
@@ -74,6 +75,7 @@ it("preserves the mounted checkout and polls the same purchase after a banner op
   const calendar = document.body.appendChild(document.createElement("div"));
   const config = parseGafaSdkConfig({ companyId: 1, analyticsEnabled: false, language: "es" });
   const runtime = { client };
+  const completed = vi.fn();
   const sdk = await act(async () => {
     const instance = bootGafaSdk({ ...config, disableOpenInBrowserBanner: false }, document, host, runtime);
     writeStoredToken("signed-in-test");
@@ -87,7 +89,12 @@ it("preserves the mounted checkout and polls the same purchase after a banner op
       locationSlug: "roma-norte",
     });
     instance.mountCalendar(calendar);
-    instance.openCheckout({ brandSlug: "demo-studio", locationSlug: "roma-norte", skipCatalog: true });
+    instance.openCheckout({
+      brandSlug: "demo-studio",
+      locationSlug: "roma-norte",
+      skipCatalog: true,
+      onCompleted: completed,
+    });
     return instance;
   });
 
@@ -103,6 +110,10 @@ it("preserves the mounted checkout and polls the same purchase after a banner op
   const calendarContent = calendar.firstElementChild;
   expect(calendarContent).not.toBeNull();
 
+  const openings = vi.fn();
+  const cartBeforeReboot = useCartStore.getState().lines;
+  sdk.on("buq:checkout:opening", openings);
+  if (withDeepLink) window.history.replaceState(null, "", "/?paquete=1");
   const rebooted = await act(async () =>
     bootGafaSdk({ ...config, disableOpenInBrowserBanner: true }, document, host, runtime),
   );
@@ -113,9 +124,19 @@ it("preserves the mounted checkout and polls the same purchase after a banner op
   roots.forEach((root, index) => expect(rootsAfterReboot[index]).toBe(root));
   expect(screen.getByRole("dialog")).toBe(checkout);
   expect(poll).toHaveBeenCalledOnce();
+  expect(openings).not.toHaveBeenCalled();
+  expect(useCartStore.getState().lines).toBe(cartBeforeReboot);
 
   await act(async () => releaseFirstStatus({ code: 0 }));
-  await screen.findByText(/gracias por tu compra/i, {}, { timeout: 5_000 });
+  await waitFor(() => expect(completed).toHaveBeenCalledWith(expect.objectContaining({ purchaseId: 88 })), {
+    timeout: 5_000,
+  });
+  if (withDeepLink) {
+    await waitFor(() => expect(openings).toHaveBeenCalledOnce());
+    expect(window.location.search).toBe("");
+  } else {
+    await screen.findByText(/gracias por tu compra/i, {}, { timeout: 5_000 });
+  }
   expect(poll).toHaveBeenCalledTimes(2);
   expect(poll.mock.calls[0]).toEqual(poll.mock.calls[1]);
   expect(poll).toHaveBeenLastCalledWith(expect.objectContaining({ pendingPurchaseId: 88, checkoutToken: "checkout-test" }));

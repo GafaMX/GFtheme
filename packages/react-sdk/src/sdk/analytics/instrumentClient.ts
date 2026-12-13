@@ -66,9 +66,19 @@ export function instrumentClient(client: GafaClient, tracker: SdkTracker): GafaC
     logout() {
       const { id } = tracker.getUser();
       authEpoch++;
-      client.logout();
-      tracker.setUserId(null);
-      tracker.track({ event: "auth.logged_out", widget: "auth", user_id: id });
+      const result = client.logout();
+      const clearIdentity = () => {
+        tracker.setUserId(null);
+        tracker.track({ event: "auth.logged_out", widget: "auth", user_id: id });
+      };
+      if (result instanceof Promise) {
+        return result.then((persisted) => {
+          clearIdentity();
+          return persisted;
+        });
+      }
+      clearIdentity();
+      return result;
     },
     async register(payload) {
       const result = await client.register(payload);

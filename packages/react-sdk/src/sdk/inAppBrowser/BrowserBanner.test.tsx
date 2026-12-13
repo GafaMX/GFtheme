@@ -46,6 +46,13 @@ it("builds Chrome intents that preserve only the scheme, host and path", () => {
   expect(buildChromeIntent(new URL("file:///calendar.html"))).toBeNull();
 });
 
+it("omits reset credentials encoded in the pathname", () => {
+  const url = new URL("https://studio.example/es/reservar%3Ftoken%3Dfixture%26email%3Dana%40buq.mx");
+  expect(buildChromeIntent(url)).toBe(
+    "intent://studio.example/es/reservar#Intent;scheme=https;package=com.android.chrome;end",
+  );
+});
+
 it.each([
   ["es-MX", "Abrir en tu navegador", 'Toca ⋯ y luego "Abrir en Safari".'],
   ["en-US", "Open in your browser", 'Tap ⋯, then "Open in Safari".'],

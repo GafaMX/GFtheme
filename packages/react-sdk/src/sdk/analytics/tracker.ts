@@ -24,6 +24,7 @@ export type SdkTracker = {
   setUserId(userId: number | null): void;
   setUser(user: HubUser): void;
   flush(): void;
+  dispose(): void;
 };
 
 const SESSION_KEY = "gafa-sdk:hub-session";
@@ -59,6 +60,7 @@ export function createSdkTracker(config: TrackerConfig): SdkTracker {
   const enabled = config.enabled !== false && Boolean(config.hubUrl) && Number.isFinite(config.companyId);
   const sessionId = readSessionId();
   const queue: SdkAnalyticsEvent[] = [];
+  let disposed = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const sdkVersion = config.sdkVersion ?? SDK_VERSION;
   let userId = readStoredUserId();
@@ -67,7 +69,7 @@ export function createSdkTracker(config: TrackerConfig): SdkTracker {
   storageRemove(LEGACY_PROFILE_KEY);
 
   function enqueue(input: TrackInput) {
-    if (!enabled) return;
+    if (!enabled || disposed) return;
     const page =
       typeof window !== "undefined"
         ? { host: window.location.hostname, path: window.location.pathname }
@@ -128,14 +130,16 @@ export function createSdkTracker(config: TrackerConfig): SdkTracker {
     }
   }
 
-  if (typeof window !== "undefined") {
-    window.addEventListener("pagehide", () => flush());
-    window.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") flush();
-    });
+  function flushWhenHidden() {
+    if (document.visibilityState === "hidden") flush();
+  }
+  if (enabled && typeof window !== "undefined") {
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("visibilitychange", flushWhenHidden);
   }
 
   function applyUser(next: HubUser) {
+    if (disposed) return;
     if (userId !== next.id || next.id === null) {
       userName = null;
       userEmail = null;
@@ -175,6 +179,14 @@ export function createSdkTracker(config: TrackerConfig): SdkTracker {
     },
     setUser: applyUser,
     flush,
+    dispose() {
+      disposed = true;
+      if (enabled && typeof window !== "undefined") {
+        window.removeEventListener("pagehide", flush);
+        window.removeEventListener("visibilitychange", flushWhenHidden);
+      }
+      flush();
+    },
   };
 }
 
@@ -188,6 +200,7 @@ export const noopTracker: SdkTracker = {
   setUserId() {},
   setUser() {},
   flush() {},
+  dispose() {},
 };
 
 function storageGet(key: string): string | null {

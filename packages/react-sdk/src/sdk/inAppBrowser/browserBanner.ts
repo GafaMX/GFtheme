@@ -133,8 +133,21 @@ export function isIOS(userAgent: string, maxTouchPoints: number): boolean {
     (/\bMacintosh\b/i.test(userAgent) && maxTouchPoints > 1);
 }
 
+// Some reset links carry an encoded query in the route itself.
+function safeIntentPath(pathname: string): string {
+  let decoded = pathname;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    // Inspect the recognizable delimiters even in malformed paths.
+    decoded = pathname.replace(/%3f|%23|%26|%3d/gi, (encoded) => decodeURIComponent(encoded));
+  }
+  if (!/[?&#](?:token|email)=/i.test(decoded)) return pathname;
+  return pathname.split(/%3f|%23|%26|[?&#]/i, 1)[0] || "/";
+}
+
 export function buildChromeIntent(url: Pick<Location, "protocol" | "host" | "pathname">): string | null {
   if (!/^https?:$/.test(url.protocol) || !url.host) return null;
   const scheme = url.protocol.slice(0, -1);
-  return `intent://${url.host}${url.pathname}#Intent;scheme=${scheme};package=com.android.chrome;end`;
+  return `intent://${url.host}${safeIntentPath(url.pathname)}#Intent;scheme=${scheme};package=com.android.chrome;end`;
 }

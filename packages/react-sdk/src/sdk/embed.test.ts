@@ -84,6 +84,28 @@ describe("embed drop-in", () => {
     }
   });
 
+  it("removes HTTP and analytics listeners when the company changes", () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: [] })));
+    const added = vi.spyOn(window, "addEventListener");
+    const removed = vi.spyOn(window, "removeEventListener");
+    const first = bootGafaSdk(parseGafaSdkConfig({ companyId: 1, analyticsEnabled: true }));
+    try {
+      const subscriptions = added.mock.calls.filter(([type]) =>
+        ["storage", "pagehide", "visibilitychange"].includes(type));
+      expect(subscriptions.map(([type]) => type)).toEqual(expect.arrayContaining(["storage", "pagehide", "visibilitychange"]));
+      const next = bootGafaSdk(parseGafaSdkConfig({ companyId: 2, analyticsEnabled: true }));
+      expect(next).not.toBe(first);
+      for (const [type, listener] of subscriptions) {
+        expect(removed.mock.calls.some(([removedType, removedListener]) =>
+          type === removedType && listener === removedListener)).toBe(true);
+      }
+    } finally {
+      added.mockRestore();
+      removed.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("startEmbedWhenReady arranca enseguida si el DOM ya está listo", () => {
     mountHost();
     const host: EmbedHostWindow = {};
