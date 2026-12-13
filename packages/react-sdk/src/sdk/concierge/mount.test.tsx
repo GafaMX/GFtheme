@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { fireEvent, waitFor as waitForDom } from "@testing-library/react";
+import { act, fireEvent, waitFor as waitForDom } from "@testing-library/react";
 import { createGafaSdk, type GafaSdk } from "../runtime";
 import { safeStorage } from "../storage/safeStorage";
 import { themePreferenceStorageKey } from "../theme/theme";
@@ -198,10 +198,10 @@ describe("sdk.concierge.mount", () => {
 
   it("abre el catálogo en el chat desde Comprar y no navega", async () => {
     const navigated: string[] = [];
-    const handle = boot().concierge.mount({
+    const handle = await act(async () => boot().concierge.mount({
       config: DEMO_CONCIERGE_CONFIG,
       navigate: (path) => navigated.push(path),
-    });
+    }));
     const buy = await waitFor(() => {
       const button = Array.from(document.querySelectorAll("[data-gafa-concierge-bar] button"))
         .find((candidate) => candidate.textContent?.trim() === "Comprar");
