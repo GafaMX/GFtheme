@@ -290,6 +290,26 @@ describe("gafa-sdk-loader.js", () => {
     expect(document.querySelector('[data-gafa-browser-banner="loader"]')).toBeNull();
   });
 
+  it("uses the version timeout fallback before the social-browser banner deadline", async () => {
+    calendarPage();
+    vi.useFakeTimers();
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(instagram);
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    eval(readFileSync(LOADER_PATH, "utf8"));
+
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(document.querySelector("script[src]")?.getAttribute("src")).toBe(GAFA_SDK_FALLBACK_BUNDLE);
+    expect(document.querySelector("[data-gafa-browser-banner]")).toBeNull();
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(document.querySelector('[data-gafa-browser-banner="loader"]')).not.toBeNull();
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it("does not arm a timer when the real SDK already rendered the calendar", () => {
     calendarPage();
     bootCalendar();
