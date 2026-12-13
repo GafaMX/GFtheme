@@ -35,14 +35,12 @@ export function showsWaitlistPill(meeting: Meeting): boolean {
   return offersWaitlist(meeting);
 }
 
-export function getAvailabilityText(meeting: Meeting): string {
-  if (meeting.isReserved) return "Ya reservado";
-  if (offersWaitlist(meeting)) return "Lista de espera";
-  if (isSoldOut(meeting)) return "Llena";
-  if (typeof meeting.available === "number" && typeof meeting.capacity === "number") {
-    return `${meeting.available}/${meeting.capacity} lugares`;
-  }
-  return "Disponible";
+export function meetingCapacity(meeting: Meeting) {
+  const counts = typeof meeting.availability === "object" ? meeting.availability : undefined;
+  const capacity = meeting.capacity ?? counts?.capacity;
+  const available = spotsLeft(meeting) ??
+    (capacity != null && counts?.reserved != null ? Math.max(0, capacity - counts.reserved) : undefined);
+  return { available, capacity };
 }
 
 /** Lee el flag de waitlist del JSON crudo del listado o del create-form-template. */

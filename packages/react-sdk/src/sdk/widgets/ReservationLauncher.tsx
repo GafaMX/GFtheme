@@ -10,6 +10,7 @@ export type ReservationLauncherProps = {
   captcha?: CaptchaProvider;
   /** Mismo `language` del SDK / calendario: ES, EN o FR. */
   language?: string;
+  locale?: string;
   /** Id de la clase en gafa.fit (el mismo que usa el calendario). */
   meetingId: string | number;
   /** Opcionales: acotan la busqueda de la clase y evitan pedir marcas/sedes. */
@@ -33,6 +34,7 @@ export function ReservationLauncher({
   client,
   captcha,
   language,
+  locale,
   meetingId,
   brandSlug,
   locationSlug,
@@ -65,6 +67,7 @@ export function ReservationLauncher({
         client={client}
         captcha={captcha}
         language={language}
+        locale={locale}
         meeting={meeting}
         brandSlug={brandSlug}
         locationSlug={locationSlug}

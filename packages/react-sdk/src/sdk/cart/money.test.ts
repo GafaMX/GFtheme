@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { parseGafaSdkConfig } from "../config";
+import { resolveSdkLocale } from "../locale";
 import { formatCatalogAmount, formatMoney, prefixForCurrencyCode, resolveMoneyCurrency } from "./money";
 
 describe("resolveMoneyCurrency", () => {
@@ -17,6 +19,11 @@ describe("resolveMoneyCurrency", () => {
     expect(prefixForCurrencyCode("eur")).toBe("€");
   });
 
+  it("una moneda ambigua conserva el símbolo sin adjudicarle un código", () => {
+    expect(resolveMoneyCurrency({ prefijo: "$" })).toEqual({ prefix: "$", suffix: "", code: "" });
+    expect(resolveMoneyCurrency({ prefijo: "Q" })?.code).toBe("GTQ");
+  });
+
   it("MXN sigue en $", () => {
     expect(resolveMoneyCurrency("MXN")?.prefix).toBe("$");
   });
@@ -33,12 +40,29 @@ describe("formatCatalogAmount", () => {
     expect(formatCatalogAmount(85, { prefijo: "€", sufijo: "EUR", code3: "EUR" })).toBe("85€");
   });
 
+  it("utiliza el formato regional configurado por el estudio", () => {
+    expect(formatCatalogAmount(85.5, "EUR", "es-ES")).toBe("85,50€");
+    expect(formatCatalogAmount(85.5, "GTQ", "es-GT")).toBe("Q85.50");
+  });
+
   it("sin moneda no inventa GTQ: $ como último recurso", () => {
     expect(formatCatalogAmount(330, undefined)).toBe("$330");
   });
 });
 
 describe("formatMoney", () => {
+  it("usa agrupación y decimales de México para el español por defecto", () => {
+    expect(formatMoney(1343.5, "$", "", "MXN", resolveSdkLocale("es"))).toBe("$1,343.50");
+    expect(formatMoney(1343.5, "$", "", "MXN")).toBe("$1,343.50");
+    expect(parseGafaSdkConfig({ companyId: 80 }).locale).toBe("es-MX");
+  });
+
+  it("respeta el locale regional explícito y usa el idioma como respaldo", () => {
+    expect(parseGafaSdkConfig({ companyId: 80, language: "es", locale: "es-GT" }).locale).toBe("es-GT");
+    expect(parseGafaSdkConfig({ companyId: 80, language: "fr", locale: "fr-CA" }).locale).toBe("fr-CA");
+    expect(resolveSdkLocale("invalid_locale", "es")).toBe("es-MX");
+  });
+
   it("el total del carrito puede ir sin sufijo ISO", () => {
     expect(formatMoney(575, "Q", "")).toBe("Q575");
     expect(formatMoney(575, "Q", "GTQ")).toBe("Q575 GTQ");

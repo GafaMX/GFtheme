@@ -108,6 +108,31 @@ describe("getCheckoutConfig store tab", () => {
     expect(config?.products).toEqual([expect.objectContaining({ id: 9, name: "Agua", type: "product" })]);
   });
 
+  it.each([
+    [{ code3: "EUR" }, undefined, { prefix: "€", suffix: "EUR", code: "EUR" }],
+    [undefined, { prefijo: "Q", code3: "GTQ" }, { prefix: "Q", suffix: "GTQ", code: "GTQ" }],
+    [undefined, undefined, { prefix: "", suffix: "", code: "" }],
+  ])("resuelve la moneda del formulario o del estudio (%j, %j)", async (formCurrency, brandCurrency, expected) => {
+    writeStoredToken("tok-test");
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/brand") || url.includes("/api/brand?")) {
+        return jsonResponse({ data: [{ id: 1, name: "Estudio", slug: "estudio", currency: brandCurrency }] });
+      }
+      if (url.includes("create-form-template")) {
+        return new Response(
+          `<div class="CreateReservationFancy--urlReservation">/reservate</div>
+           <div class="CreateReservationFancy--currency">${JSON.stringify(formCurrency ?? null)}</div>`,
+          { status: 200, headers: { "Content-Type": "text/html" } },
+        );
+      }
+      return jsonResponse({ id: 4412, name: "Ana", email: "ana@example.test" });
+    }));
+
+    const config = await client().getCheckoutConfig?.({ brandSlug: "estudio", locationSlug: "centro" });
+    expect(config?.currency).toEqual(expected);
+  });
+
   it("con clase no manda default_store_tab", async () => {
     writeStoredToken("tok-test");
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
