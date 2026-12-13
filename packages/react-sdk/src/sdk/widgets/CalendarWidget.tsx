@@ -3,6 +3,7 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import { WidgetShell } from "./WidgetShell";
 import { CloseIcon } from "./sdkIcons";
 import { MonthCalendar } from "./MonthCalendar";
+import { HORIZON_SEED_MAX_AGE_MS, meetingsFromHorizon, type HorizonWindows } from "./calendarHorizon";
 import { CheckoutModal } from "./CheckoutModal";
 import { AuthWidget, type AuthStage } from "./AuthWidget";
 import { SdkBodyOverlay } from "./SdkBodyOverlay";
@@ -310,33 +311,40 @@ export function CalendarWidget({
   // solo las que realmente publican meetings en su horizonte (calendar_days).
   // Guardamos tambien esos meetings: sirven para saltar al primer dia con
   // cupo cuando "hoy" ya no tiene disponibilidad.
+  const bookableLocationsKey = [
+    "calendar",
+    "bookable-locations",
+    brandSlugs,
+    filters.brandId ?? null,
+    selectedFilters.brandSlug ?? null,
+    (locationsQuery.data ?? []).map((location) => location.id).join(","),
+  ];
   const bookableLocationsQuery = useQuery({
     enabled: (locationsQuery.data?.length ?? 0) > 0 || !client,
-    queryKey: [
-      "calendar",
-      "bookable-locations",
-      brandSlugs,
-      filters.brandId ?? null,
-      selectedFilters.brandSlug ?? null,
-      (locationsQuery.data ?? []).map((location) => location.id).join(","),
-    ],
+    queryKey: bookableLocationsKey,
     staleTime: 5 * 60 * 1000,
     queryFn: async (): Promise<BookableLocationsResult> => {
       const all = locationsQuery.data ?? [];
       if (!client) {
-        return { locations: all, horizonMeetings: demoMeetings({ from: toIsoDate(new Date()), to: toIsoDate(new Date()) }) };
+        return {
+          locations: all,
+          horizonMeetings: demoMeetings({ from: toIsoDate(new Date()), to: toIsoDate(new Date()) }),
+          windows: {},
+        };
       }
 
       const today = new Date();
       // Día anterior: clases madrugadoras de Europa se guardan el día previo
       // en la TZ del API (México). Ver fetchRangeFor.
       const from = toIsoDate(addDays(today, -1));
+      const windows: HorizonWindows = {};
       const checks = await Promise.all(
         all.map(async (location) => {
           const horizonDays = Math.max(1, location.calendarDays ?? 30);
           // end exclusivo: today + N cubre N dias de horarios publicados.
           const to = toIsoDate(addDays(today, horizonDays));
           const meetings = await client.listMeetings({ locationId: location.id, from, to });
+          windows[Number(location.id)] = { from, to };
           return { location, meetings };
         }),
       );
@@ -348,6 +356,7 @@ export function CalendarWidget({
       return {
         locations: withMeetings.map((entry) => entry.location),
         horizonMeetings: [...byId.values()],
+        windows,
       };
     },
   });
@@ -486,6 +495,27 @@ export function CalendarWidget({
       queryKey: ["calendar", "meetings", locationGroupIds, fetchRange.from, fetchRange.to],
       queryFn: async () => {
         if (!client) return demoMeetings(target);
+        // Primera carga de esta ventana: si el horizonte (recien traido) ya la
+        // cubre se reutiliza en vez de repetir el request. Una ventana que ya
+        // tuvo datos (invalidacion tras reservar/cancelar, refetch) SIEMPRE va
+        // al API: los cupos cambian.
+        const queryKey = ["calendar", "meetings", locationGroupIds, fetchRange.from, fetchRange.to];
+        if (queryClient.getQueryState(queryKey)?.data === undefined) {
+          const horizonState = queryClient.getQueryState<BookableLocationsResult>(bookableLocationsKey);
+          const horizon = horizonState?.data;
+          if (horizon && Date.now() - horizonState.dataUpdatedAt < HORIZON_SEED_MAX_AGE_MS) {
+            const seeded = meetingsFromHorizon({
+              horizonMeetings: horizon.horizonMeetings,
+              windows: horizon.windows,
+              locationIds: activeLocationGroup.map((location) => location.id),
+              fetchRange,
+              dayOf: meetingDayIso,
+            });
+            if (seeded) {
+              return seeded.sort((a, b) => getMeetingStart(a).localeCompare(getMeetingStart(b)));
+            }
+          }
+        }
         const batches = await Promise.all(
           activeLocationGroup.map((location) =>
             client.listMeetings({ locationId: location.id, from: fetchRange.from, to: fetchRange.to }),
@@ -502,7 +532,10 @@ export function CalendarWidget({
 
   const meetingsQuery = useQuery({
     ...meetingsQueryOptions(range),
-    enabled: activeLocationGroup.length > 0 || !client,
+    // Se espera al sondeo de sedes (horizonte): casi siempre ya trae esta
+    // ventana y ahorra dos requests a /meetings. Mientras tanto la pantalla ya
+    // muestra "cargando" (`discoveringLocations`). Si el sondeo falla, se pide normal.
+    enabled: (activeLocationGroup.length > 0 || !client) && (!client || bookableLocationsQuery.isFetched),
     // Los horarios de una semana ya vista no cambian de un minuto a otro; mantenerlos
     // en cache es lo que hace que ir y volver entre semanas sea instantaneo.
     staleTime: 2 * 60 * 1000,
@@ -512,7 +545,7 @@ export function CalendarWidget({
   // La ventana siguiente se trae en segundo plano: cuando el usuario pulsa
   // "siguiente" casi siempre ya esta en cache y el cambio se siente inmediato.
   useEffect(() => {
-    if (!client || !locationGroupIds) return;
+    if (!client || !locationGroupIds || !bookableLocationsQuery.isFetched) return;
 
     const next = rangeForView(shiftAnchor(anchor, view, 1), view, new Date(), brandTimeZone);
     const previous = rangeForView(shiftAnchor(anchor, view, -1), view, new Date(), brandTimeZone);
@@ -524,7 +557,7 @@ export function CalendarWidget({
         queryClient.prefetchQuery({ ...meetingsQueryOptions(target), staleTime: 2 * 60 * 1000 });
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [anchor, brandTimeZone, view, locationGroupIds, client, queryClient, activeLocationGroup, todayIso]);
+  }, [anchor, brandTimeZone, view, locationGroupIds, client, queryClient, activeLocationGroup, todayIso, bookableLocationsQuery.isFetched]);
 
   // Las opciones de los filtros salen de las clases ya cargadas, no del catalogo
   // completo de la marca: asi nunca se ofrece un servicio o un coach que no tiene
@@ -3139,6 +3172,8 @@ function findActiveBrand(brands: Brand[], selectedSlug?: string, defaultId?: num
 type BookableLocationsResult = {
   locations: Location[];
   horizonMeetings: Meeting[];
+  /** Ventana pedida por sede: permite reutilizar el horizonte sin otro request. */
+  windows: HorizonWindows;
 };
 
 /** Clave estable para agrupar sedes homónimas entre marcas (Cancún / Cancun). */

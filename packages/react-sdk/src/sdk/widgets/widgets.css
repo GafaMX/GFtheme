@@ -6343,6 +6343,20 @@ svg.gafa-acct-qr__image {
   max-width: 16rem;
 }
 
+/* Link directo que no se pudo comprar: aviso sobre el listado. */
+.gafa-checkout-notice {
+  --gafa-fg: var(--gafa-color-text);
+
+  background: color-mix(in srgb, var(--gafa-color-primary) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--gafa-color-primary) 35%, transparent);
+  border-radius: var(--gafa-radius-md);
+  color: var(--gafa-color-text);
+  font-size: 0.88rem;
+  line-height: 1.45;
+  margin: 0;
+  padding: 0.7rem 0.9rem;
+}
+
 .gafa-checkout__toolbar {
   align-items: center;
   display: flex;

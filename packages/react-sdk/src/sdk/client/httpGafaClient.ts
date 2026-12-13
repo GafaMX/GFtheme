@@ -4,6 +4,7 @@ import type {
   CartLineType,
   ClassRating,
   CatalogItem,
+  CatalogListOptions,
   CheckoutConfig,
   CheckoutPayload,
   CreateReservationPayload,
@@ -379,6 +380,25 @@ function parsePurchaseResult(data: Record<string, unknown> | null | undefined): 
   };
 }
 
+/**
+ * Tiempo maximo de una lectura (GET) al API. Sin limite, un API saturado dejaba
+ * el calendario cargando indefinidamente (en el incidente del 9-dic el p95 llego
+ * a 6-12 s). Con 20 s se corta lo colgado sin cortar lo lento pero sano; el
+ * runtime reintenta una vez (`retry: 1`).
+ */
+export const READ_TIMEOUT_MS = 20_000;
+const TIMEOUT_MESSAGE = "El servidor tardó demasiado en responder. Inténtalo de nuevo.";
+
+/** Cada quien que comparte un request recibe su propia copia: nadie muta la de otro. */
+function cloneShared<T>(value: T): T {
+  if (value === null || typeof value !== "object" || typeof structuredClone !== "function") return value;
+  try {
+    return structuredClone(value);
+  } catch {
+    return value;
+  }
+}
+
 class GafaApiError extends Error {
   constructor(
     message: string,
@@ -538,12 +558,43 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
   async function request(url: string, init: RequestInit = {}): Promise<Response> {
     const method = String(init.method ?? "GET").toUpperCase();
     if (config.safeTestMode) assertSafeTestRequest(method, url);
+
+    // Solo lecturas llevan tiempo limite. Un POST (compra, reserva, login) NO se
+    // aborta por reloj: cortarlo a media peticion no cancela el cobro en el
+    // servidor y el usuario no sabria si se hizo.
+    const isRead = method === "GET" || method === "HEAD";
+    const controller = isRead && typeof AbortController !== "undefined" ? new AbortController() : null;
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let abortFromCaller: (() => void) | undefined;
+    if (controller) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, READ_TIMEOUT_MS);
+      const callerSignal = init.signal;
+      if (callerSignal) {
+        if (callerSignal.aborted) controller.abort();
+        else {
+          abortFromCaller = () => controller.abort();
+          callerSignal.addEventListener("abort", abortFromCaller, { once: true });
+        }
+      }
+    }
+
     try {
-      return await fetch(url, init);
+      return await fetch(url, controller ? { ...init, signal: controller.signal } : init);
     } catch (cause) {
-      const excerpt = cause instanceof Error ? cause.message : String(cause ?? "network error");
+      const excerpt = timedOut
+        ? `timeout after ${READ_TIMEOUT_MS} ms`
+        : cause instanceof Error
+          ? cause.message
+          : String(cause ?? "network error");
       logFailedApiCall({ method, url, status: 0, bodyExcerpt: excerpt });
-      throw new GafaApiError(userFacingApiErrorMessage({ status: 0 }), 0);
+      throw new GafaApiError(timedOut ? TIMEOUT_MESSAGE : userFacingApiErrorMessage({ status: 0 }), 0);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (abortFromCaller) init.signal?.removeEventListener("abort", abortFromCaller);
     }
   }
 
@@ -565,6 +616,12 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
     );
   }
 
+  // GET identicos que llegan mientras otro igual sigue en vuelo (brand, location,
+  // sites... los piden a la vez varios widgets/hooks) comparten el mismo request.
+  // No es cache: al terminar se descarta, asi que un refetch posterior siempre
+  // va a la red. La llave incluye el Authorization para no cruzar sesiones.
+  const inflightGets = new Map<string, { promise: Promise<unknown>; shared: boolean }>();
+
   async function apiGet<T>(path: string, params?: Record<string, string | number | boolean | undefined>): Promise<T> {
     const url = new URL(`${baseUrl}/api${path}`);
     Object.entries(params ?? {}).forEach(([key, value]) => {
@@ -572,13 +629,36 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
     });
 
     const href = url.toString();
-    const response = await request(href, { headers: authHeaders() });
+    const headers = authHeaders();
+    const key = `${headers.Authorization ?? ""}\n${href}`;
 
-    if (!response.ok) {
-      throw await parseErrorBody(response, "GET", href);
+    const pending = inflightGets.get(key);
+    if (pending) {
+      pending.shared = true;
+      return cloneShared((await pending.promise) as T);
     }
 
-    return readJsonSafe(response);
+    const entry = {
+      shared: false,
+      promise: (async () => {
+        const response = await request(href, { headers });
+
+        if (!response.ok) {
+          throw await parseErrorBody(response, "GET", href);
+        }
+
+        return readJsonSafe<T>(response);
+      })() as Promise<unknown>,
+    };
+    inflightGets.set(key, entry);
+    const release = () => {
+      if (inflightGets.get(key) === entry) inflightGets.delete(key);
+    };
+    entry.promise.then(release, release);
+
+    const result = (await entry.promise) as T;
+    // Si alguien mas comparte este resultado, cada quien trabaja sobre su copia.
+    return entry.shared ? cloneShared(result) : result;
   }
 
   async function apiPost<T>(path: string, body: Record<string, string | number | boolean | undefined>): Promise<T> {
@@ -956,9 +1036,11 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
   function normalizeCatalogItem(
     raw: RawCatalogItem,
     type: "combo" | "membership" | "product",
+    options?: CatalogListOptions,
   ): CatalogItem | null {
-    // hide_in_front: productos solo para uso interno / backoffice.
-    if (raw.hide_in_front) return null;
+    // hide_in_front: no se lista en el catálogo. Solo un link directo
+    // (`?paquete=`) lo pide con includeHidden: es un link privado.
+    if (raw.hide_in_front && !options?.includeHidden) return null;
     const price = moneyNumber(raw.price);
     const priceFinal = moneyNumber(raw.price_final) ?? price;
     const money = resolveMoneyCurrency(raw.currency);
@@ -1058,7 +1140,11 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
    * `GetBrandMembershipListForUser`). Ahí Buq aplica mínimo/máximo de compras
    * y categoría. La ruta pública no autentica, así que un Bearer ahí no filtra.
    */
-  async function listPurchaseCatalog(brandSlug: string, kind: "combo" | "membership"): Promise<CatalogItem[]> {
+  async function listPurchaseCatalog(
+    brandSlug: string,
+    kind: "combo" | "membership",
+    options?: CatalogListOptions,
+  ): Promise<CatalogItem[]> {
     const type = kind === "combo" ? "combo" : "membership";
     const publicPath = kind === "combo" ? `/brand/${brandSlug}/combos` : `/brand/${brandSlug}/membership`;
     const authedPath =
@@ -1069,7 +1155,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
     const load = async (path: string) => {
       const items = await apiGetAllPages<RawCatalogItem>(path, { only_actives: true });
       return items
-        .map((item) => normalizeCatalogItem(item, type))
+        .map((item) => normalizeCatalogItem(item, type, options))
         .filter((item): item is CatalogItem => Boolean(item));
     };
 
@@ -1132,15 +1218,15 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
       return unwrap(response);
     },
 
-    async listCombos(brandSlug) {
-      return listPurchaseCatalog(brandSlug, "combo");
+    async listCombos(brandSlug, options) {
+      return listPurchaseCatalog(brandSlug, "combo", options);
     },
 
-    async listMemberships(brandSlug) {
-      return listPurchaseCatalog(brandSlug, "membership");
+    async listMemberships(brandSlug, options) {
+      return listPurchaseCatalog(brandSlug, "membership", options);
     },
 
-    async listProducts(brandSlug) {
+    async listProducts(brandSlug, options) {
       if (!brandSlug) return [];
       // Algunas compañías exponen /product, otras /products; si no es público
       // (404) el checkout sigue con productsSelection del create-form-template.
@@ -1148,7 +1234,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         try {
           const items = await apiGetAllPages<RawCatalogItem>(path, { only_actives: true });
           return items
-            .map((item) => normalizeCatalogItem(item, "product"))
+            .map((item) => normalizeCatalogItem(item, "product", options))
             .filter((item): item is CatalogItem => Boolean(item));
         } catch {
           // siguiente ruta — 404 si el endpoint no es público en esa compañía
