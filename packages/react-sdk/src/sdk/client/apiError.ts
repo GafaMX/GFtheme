@@ -173,6 +173,34 @@ function hostSentry(): HostSentry | undefined {
   return sentry && typeof sentry === "object" ? sentry : undefined;
 }
 
+function captureHostError(error: Error, extra: Record<string, unknown>): boolean {
+  const sentry = hostSentry();
+  if (typeof sentry?.captureException !== "function") return false;
+  try {
+    sentry.captureException(error, { extra });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function reportCheckoutChargedNotRegistered(
+  reference: string,
+  part: "purchase" | "membership" | "enrollment",
+): void {
+  const detail = { request_reference: reference, part };
+  const error = new Error("Checkout card charge confirmed, purchase registration unconfirmed");
+  error.name = "GafaSdkCheckoutChargedNotRegistered";
+  if (captureHostError(error, detail)) return;
+  console.error("[gafa-sdk] Checkout charged but not registered", detail);
+  if (typeof document !== "undefined") {
+    document.dispatchEvent(new CustomEvent("gafa:checkout-charged-not-registered", {
+      bubbles: true,
+      detail,
+    }));
+  }
+}
+
 export function logFailedApiCall(entry: FailedApiLog): void {
   const payload = {
     method: entry.method,
@@ -181,13 +209,7 @@ export function logFailedApiCall(entry: FailedApiLog): void {
     body: responseBodyExcerpt(entry.bodyExcerpt),
   };
   console.error("[gafa-sdk] API error", payload);
-  const sentry = hostSentry();
-  if (typeof sentry?.captureException !== "function") return;
-  try {
-    const error = new Error(`${payload.method} ${payload.url} → ${payload.status}`);
-    error.name = "GafaSdkApiError";
-    sentry.captureException(error, { extra: payload });
-  } catch {
-    // Sentry del host es opcional
-  }
+  const error = new Error(`${payload.method} ${payload.url} → ${payload.status}`);
+  error.name = "GafaSdkApiError";
+  captureHostError(error, payload);
 }

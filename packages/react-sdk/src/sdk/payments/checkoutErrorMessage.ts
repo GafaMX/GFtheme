@@ -56,3 +56,28 @@ export function humanizeCheckoutError(raw?: string | null): string {
   if (text.length <= 90 && !/ERROR-\d+|unpkg|TypeError|undefined/i.test(text)) return text;
   return "No pudimos completar el pago. Inténtalo de nuevo.";
 }
+
+/**
+ * True only when the gateway error proves nothing was charged:
+ * - GafaPay ERROR-01..06/08/09 are raised before the charge or on an unpaid charge.
+ * - ERROR-07 is a catch-all that also covers database failures after a paid charge,
+ *   so it only counts when it carries a Stripe card sentence ("Your card was declined.").
+ * - Stripe.js validation errors and PayPal failing to open never reach a charge.
+ * Network failures, non-2xx/HTML responses, parse errors and anything unknown are NOT clear.
+ */
+export function isClearPreChargeDecline(raw?: string | null): boolean {
+  const text = String(raw ?? "")
+    .replace(/\s+/g, " ")
+    .replace(/^ocurri[oó] un error al completar el pago( con \w+)?\.?\s*/i, "")
+    .trim();
+  if (!text) return false;
+  const stripeCardSentence = /^your (card|postal code|zip)\b/i;
+  const coded = /^ERROR-(\d+):\s*(.*)$/i.exec(text);
+  if (coded) {
+    const code = Number(coded[1]);
+    if (code === 7) return stripeCardSentence.test(coded[2].replace(/^no se pudo crear la tarjeta\.?\s*/i, ""));
+    return [1, 2, 3, 4, 5, 6, 8, 9].includes(code);
+  }
+  return /^(la tarjeta es inv[aá]lida\. prueba con una distinta|no pudimos abrir paypal\. intenta de nuevo)\.?$/i.test(text) ||
+    stripeCardSentence.test(text);
+}

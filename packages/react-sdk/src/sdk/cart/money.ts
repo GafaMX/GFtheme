@@ -2,6 +2,7 @@ export type MoneyCurrency = {
   prefix: string;
   suffix: string;
   code: string;
+  locale?: string;
 };
 
 /** Prefijo visible. No uses Intl `style: currency` con MXN por default: Guatemala veía `$` en vez de `Q`. */

@@ -4,6 +4,7 @@ import type {
   CartLineType,
   ClassRating,
   CatalogItem,
+  CatalogListOptions,
   CheckoutConfig,
   CheckoutPayload,
   CreateReservationPayload,
@@ -48,6 +49,7 @@ import {
 } from "../cart/giftCard";
 import { partitionGafaFitCart } from "../cart/gafaFitCart";
 import { formatCatalogAmount, resolveMoneyCurrency } from "../cart/money";
+import { roundMoney } from "../cart/storeCredit";
 import { purchaseAmountCap } from "../cart/purchaseCap";
 import { toFormBody } from "./formBody";
 import {
@@ -79,6 +81,15 @@ type RawLocation = {
   calendar_days?: number;
 };
 
+type RawCheckoutCurrency = {
+  prefijo?: string;
+  sufijo?: string;
+  code3?: string;
+  code?: string;
+  iso?: string;
+  locale?: string;
+};
+
 type RawBrand = {
   id: number;
   name: string;
@@ -93,7 +104,7 @@ type RawBrand = {
   gafapay_brand_id?: number | null;
   gafapay_client_id?: string | number | null;
   gafapay_client_secret?: string | null;
-  currency?: { prefijo?: string; sufijo?: string; code3?: string } | string | null;
+  currency?: RawCheckoutCurrency | string | null;
 };
 
 type RawCatalogItem = {
@@ -299,7 +310,7 @@ function buildPurchaseFormBody(payload: InitialPurchasePayload): Record<string, 
     meetings_id: payload.meetingId ?? "",
     reservations_id: payload.reservationId ?? "",
     meeting_data: "",
-    payment_types_id: payload.paymentTypeId,
+    payment_types_id: payload.paymentTypeId || "",
     discountCode: payload.discountCode ?? "",
     giftCode: payload.giftCode ?? "",
     selected_credit: payload.selectedCredit ?? "",
@@ -325,6 +336,10 @@ function buildPurchaseFormBody(payload: InitialPurchasePayload): Record<string, 
   if (payload.checkoutToken) {
     body.checkout_token = payload.checkoutToken;
   }
+  const usedStoreCredit = roundMoney(payload.usedStoreCredit ?? 0);
+  if (usedStoreCredit > 0) {
+    body.used_store_credit = usedStoreCredit.toFixed(2);
+  }
   const seatIds = resolveSeatObjectIds(payload);
   if (seatIds.length) {
     body.map_objectsSelected = seatIds.map((id) => ({ id }));
@@ -344,6 +359,14 @@ function readNumericId(value: unknown): number | null {
   return null;
 }
 
+function readPurchaseTotal(data: Record<string, unknown> | null | undefined): number | undefined {
+  const purchase = data?.purchase;
+  const total = readNumericId(
+    purchase && typeof purchase === "object" ? (purchase as { total?: unknown }).total : undefined,
+  ) ?? readNumericId(data?.total);
+  return total != null && total >= 0 ? total : undefined;
+}
+
 function parsePurchaseResult(data: Record<string, unknown> | null | undefined): InitialPurchaseResult {
   const purchase = data?.purchase;
   const purchaseId =
@@ -359,10 +382,30 @@ function parsePurchaseResult(data: Record<string, unknown> | null | undefined): 
   return {
     purchaseId,
     checkoutToken: typeof data?.checkout_token === "string" ? data.checkout_token : null,
+    total: readPurchaseTotal(data),
     reservationId: reservationId ?? undefined,
     isWaitlist: Boolean(firstRecord?.is_waitlist),
     raw: data,
   };
+}
+
+/**
+ * Tiempo maximo de una lectura (GET) al API. Sin limite, un API saturado dejaba
+ * el calendario cargando indefinidamente (en el incidente del 9-dic el p95 llego
+ * a 6-12 s). Con 20 s se corta lo colgado sin cortar lo lento pero sano; el
+ * runtime reintenta una vez (`retry: 1`).
+ */
+export const READ_TIMEOUT_MS = 20_000;
+const TIMEOUT_MESSAGE = "El servidor tardó demasiado en responder. Inténtalo de nuevo.";
+
+/** Cada quien que comparte un request recibe su propia copia: nadie muta la de otro. */
+function cloneShared<T>(value: T): T {
+  if (value === null || typeof value !== "object" || typeof structuredClone !== "function") return value;
+  try {
+    return structuredClone(value);
+  } catch {
+    return value;
+  }
 }
 
 class GafaApiError extends Error {
@@ -524,12 +567,43 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
   async function request(url: string, init: RequestInit = {}): Promise<Response> {
     const method = String(init.method ?? "GET").toUpperCase();
     if (config.safeTestMode) assertSafeTestRequest(method, url);
+
+    // Solo lecturas llevan tiempo limite. Un POST (compra, reserva, login) NO se
+    // aborta por reloj: cortarlo a media peticion no cancela el cobro en el
+    // servidor y el usuario no sabria si se hizo.
+    const isRead = method === "GET" || method === "HEAD";
+    const controller = isRead && typeof AbortController !== "undefined" ? new AbortController() : null;
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let abortFromCaller: (() => void) | undefined;
+    if (controller) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, READ_TIMEOUT_MS);
+      const callerSignal = init.signal;
+      if (callerSignal) {
+        if (callerSignal.aborted) controller.abort();
+        else {
+          abortFromCaller = () => controller.abort();
+          callerSignal.addEventListener("abort", abortFromCaller, { once: true });
+        }
+      }
+    }
+
     try {
-      return await fetch(url, init);
+      return await fetch(url, controller ? { ...init, signal: controller.signal } : init);
     } catch (cause) {
-      const excerpt = cause instanceof Error ? cause.message : String(cause ?? "network error");
+      const excerpt = timedOut
+        ? `timeout after ${READ_TIMEOUT_MS} ms`
+        : cause instanceof Error
+          ? cause.message
+          : String(cause ?? "network error");
       logFailedApiCall({ method, url, status: 0, bodyExcerpt: excerpt });
-      throw new GafaApiError(userFacingApiErrorMessage({ status: 0 }), 0);
+      throw new GafaApiError(timedOut ? TIMEOUT_MESSAGE : userFacingApiErrorMessage({ status: 0 }), 0);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (abortFromCaller) init.signal?.removeEventListener("abort", abortFromCaller);
     }
   }
 
@@ -551,6 +625,12 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
     );
   }
 
+  // GET identicos que llegan mientras otro igual sigue en vuelo (brand, location,
+  // sites... los piden a la vez varios widgets/hooks) comparten el mismo request.
+  // No es cache: al terminar se descarta, asi que un refetch posterior siempre
+  // va a la red. La llave incluye el Authorization para no cruzar sesiones.
+  const inflightGets = new Map<string, { promise: Promise<unknown>; shared: boolean }>();
+
   async function apiGet<T>(path: string, params?: Record<string, string | number | boolean | undefined>): Promise<T> {
     const url = new URL(`${baseUrl}/api${path}`);
     Object.entries(params ?? {}).forEach(([key, value]) => {
@@ -558,13 +638,36 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
     });
 
     const href = url.toString();
-    const response = await request(href, { headers: authHeaders() });
+    const headers = authHeaders();
+    const key = `${headers.Authorization ?? ""}\n${href}`;
 
-    if (!response.ok) {
-      throw await parseErrorBody(response, "GET", href);
+    const pending = inflightGets.get(key);
+    if (pending) {
+      pending.shared = true;
+      return cloneShared((await pending.promise) as T);
     }
 
-    return readJsonSafe(response);
+    const entry = {
+      shared: false,
+      promise: (async () => {
+        const response = await request(href, { headers });
+
+        if (!response.ok) {
+          throw await parseErrorBody(response, "GET", href);
+        }
+
+        return readJsonSafe<T>(response);
+      })() as Promise<unknown>,
+    };
+    inflightGets.set(key, entry);
+    const release = () => {
+      if (inflightGets.get(key) === entry) inflightGets.delete(key);
+    };
+    entry.promise.then(release, release);
+
+    const result = (await entry.promise) as T;
+    // Si alguien mas comparte este resultado, cada quien trabaja sobre su copia.
+    return entry.shared ? cloneShared(result) : result;
   }
 
   async function apiPost<T>(path: string, body: Record<string, string | number | boolean | undefined>): Promise<T> {
@@ -912,6 +1015,18 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
     };
   }
 
+  function checkoutCurrency(raw: RawBrand["currency"]): CheckoutConfig["currency"] | undefined {
+    // A symbol alone cannot identify the studio's currency.
+    if (raw && typeof raw === "object") {
+      const code = raw.code3 ?? raw.code ?? raw.iso;
+      if (typeof code !== "string" || !code.trim()) return undefined;
+    }
+    const currency = resolveMoneyCurrency(raw);
+    if (!currency || !/^[A-Z]{3}$/.test(currency.code)) return undefined;
+    const locale = typeof raw === "object" ? raw?.locale : undefined;
+    return locale ? { ...currency, locale } : currency;
+  }
+
   function normalizeBrand(raw: RawBrand): Brand {
     if (raw.time_zone) brandTimeZoneBySlug.set(raw.slug, raw.time_zone);
     return {
@@ -926,6 +1041,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         config.safeTestMode || raw.gafapay_client_id == null ? null : String(raw.gafapay_client_id),
       gafapayClientSecret: config.safeTestMode ? null : (raw.gafapay_client_secret ?? null),
       currency: resolveMoneyCurrency(raw.currency) ?? undefined,
+      storeCreditCurrency: checkoutCurrency(raw.currency) ?? null,
     };
   }
 
@@ -942,9 +1058,11 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
   function normalizeCatalogItem(
     raw: RawCatalogItem,
     type: "combo" | "membership" | "product",
+    options?: CatalogListOptions,
   ): CatalogItem | null {
-    // hide_in_front: productos solo para uso interno / backoffice.
-    if (raw.hide_in_front) return null;
+    // hide_in_front: no se lista en el catálogo. Solo un link directo
+    // (`?paquete=`) lo pide con includeHidden: es un link privado.
+    if (raw.hide_in_front && !options?.includeHidden) return null;
     const price = moneyNumber(raw.price);
     const priceFinal = moneyNumber(raw.price_final) ?? price;
     const money = resolveMoneyCurrency(raw.currency);
@@ -1004,12 +1122,18 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
     return readJsonSafe(response);
   }
 
-  async function apiPostFormUrl<T>(absoluteOrPath: string, body: Record<string, unknown>): Promise<T> {
+  async function apiPostFormUrl<T>(
+    absoluteOrPath: string,
+    body: Record<string, unknown>,
+  ): Promise<T> {
     const url = absoluteOrPath.startsWith("http") ? absoluteOrPath : `${baseUrl}${absoluteOrPath}`;
     const form = toFormBody(body);
     const response = await request(url, {
       method: "POST",
-      headers: { ...authHeaders(), "Content-Type": "application/x-www-form-urlencoded" },
+      headers: {
+        ...authHeaders(),
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
       body: form,
     });
     if (!response.ok) throw await parseErrorBody(response, "POST", url);
@@ -1023,7 +1147,11 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
    * `GetBrandMembershipListForUser`). Ahí Buq aplica mínimo/máximo de compras
    * y categoría. La ruta pública no autentica, así que un Bearer ahí no filtra.
    */
-  async function listPurchaseCatalog(brandSlug: string, kind: "combo" | "membership"): Promise<CatalogItem[]> {
+  async function listPurchaseCatalog(
+    brandSlug: string,
+    kind: "combo" | "membership",
+    options?: CatalogListOptions,
+  ): Promise<CatalogItem[]> {
     const type = kind === "combo" ? "combo" : "membership";
     const publicPath = kind === "combo" ? `/brand/${brandSlug}/combos` : `/brand/${brandSlug}/membership`;
     const authedPath =
@@ -1034,7 +1162,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
     const load = async (path: string) => {
       const items = await apiGetAllPages<RawCatalogItem>(path, { only_actives: true });
       return items
-        .map((item) => normalizeCatalogItem(item, type))
+        .map((item) => normalizeCatalogItem(item, type, options))
         .filter((item): item is CatalogItem => Boolean(item));
     };
 
@@ -1097,15 +1225,15 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
       return unwrap(response);
     },
 
-    async listCombos(brandSlug) {
-      return listPurchaseCatalog(brandSlug, "combo");
+    async listCombos(brandSlug, options) {
+      return listPurchaseCatalog(brandSlug, "combo", options);
     },
 
-    async listMemberships(brandSlug) {
-      return listPurchaseCatalog(brandSlug, "membership");
+    async listMemberships(brandSlug, options) {
+      return listPurchaseCatalog(brandSlug, "membership", options);
     },
 
-    async listProducts(brandSlug) {
+    async listProducts(brandSlug, options) {
       if (!brandSlug) return [];
       // Algunas compañías exponen /product, otras /products; si no es público
       // (404) el checkout sigue con productsSelection del create-form-template.
@@ -1113,7 +1241,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         try {
           const items = await apiGetAllPages<RawCatalogItem>(path, { only_actives: true });
           return items
-            .map((item) => normalizeCatalogItem(item, "product"))
+            .map((item) => normalizeCatalogItem(item, "product", options))
             .filter((item): item is CatalogItem => Boolean(item));
         } catch {
           // siguiente ruta — 404 si el endpoint no es público en esa compañía
@@ -1822,10 +1950,9 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         order?: number;
         pivot?: { front?: number | boolean | null; back?: number | boolean | null };
       };
-      type RawCurrency = { prefijo?: string; sufijo?: string; code3?: string };
 
       const paymentRaw = parseJsonBlock<RawPaymentType[]>(readFancyBlock(doc, "payment_types")) ?? [];
-      const currencyRaw = parseJsonBlock<RawCurrency>(readFancyBlock(doc, "currency"));
+      const currencyRaw = parseJsonBlock<RawCheckoutCurrency | string>(readFancyBlock(doc, "currency"));
 
       // combosSelection / membershipSelection: SOLO lo que aplica a esta clase
       // (o el catalogo de la sede si no hay meeting). Es la misma fuente que
@@ -1847,9 +1974,12 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         .map((item) => normalizeCatalogItem(item, "product"))
         .filter((item): item is CatalogItem => Boolean(item));
 
-      const userBlock = parseJsonBlock<{ id?: number; users_id?: number; companies_id?: number }>(
-        readFancyBlock(doc, "user"),
-      );
+      const userBlock = parseJsonBlock<{
+        id?: number;
+        users_id?: number;
+        companies_id?: number;
+        total_store_credit?: string | number | null;
+      }>(readFancyBlock(doc, "user"));
       const locationBlock = parseJsonBlock<{ id?: number; companies_id?: number }>(
         readFancyBlock(doc, "location"),
       );
@@ -1879,16 +2009,22 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         );
       }
 
-      const config: CheckoutConfig = {
+      const studioCurrency = checkoutCurrency(currencyRaw) ?? brand?.storeCreditCurrency;
+      const rawCurrency = typeof currencyRaw === "object" ? currencyRaw : undefined;
+      const checkoutConfig: CheckoutConfig = {
         brandSlug: payload.brandSlug,
         locationSlug: payload.locationSlug,
         meetingId: payload.meetingId != null ? Number(payload.meetingId) : undefined,
-        currency:
-          resolveMoneyCurrency(currencyRaw) ?? {
-            prefix: currencyRaw?.prefijo ?? "$",
-            suffix: currencyRaw?.sufijo ?? currencyRaw?.code3 ?? "MXN",
-            code: currencyRaw?.code3 ?? "MXN",
-          },
+        currency: resolveMoneyCurrency(currencyRaw) ?? {
+          prefix: rawCurrency?.prefijo ?? "$",
+          suffix: rawCurrency?.sufijo ?? rawCurrency?.code3 ?? "MXN",
+          code: rawCurrency?.code3 ?? "MXN",
+        },
+        storeCreditCurrency: studioCurrency ? {
+          ...studioCurrency,
+          locale: studioCurrency.locale || brand?.storeCreditCurrency?.locale || doc.documentElement.lang || undefined,
+        } : null,
+        minimumCardCharge: config.minimumCardCharge,
         paymentMethods,
         termsConditionsLink: brand?.termsConditionsLink ?? null,
         gafapayClientId: brand?.gafapayClientId ?? null,
@@ -1899,6 +2035,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         }),
         discountCodesEnabled: Boolean(urlCheckDiscountCode),
         canRedeemStoreCredit: canRedeem === "1" || canRedeem === "true",
+        storeCreditBalance: readNumericId(userBlock?.total_store_credit) ?? 0,
         combos: validCombos,
         memberships: validMemberships,
         products: validProducts,
@@ -1916,7 +2053,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
           generateGiftCode: urlGenerateGiftCode ?? undefined,
         },
       };
-      return config;
+      return checkoutConfig;
     },
 
     async checkDiscountCode(payload) {
@@ -1973,7 +2110,10 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
      */
     async reservatePurchase(payload: InitialPurchasePayload) {
       const url = `${baseUrl}/api/brand/${payload.brandSlug}/location/${payload.locationSlug}/reservation/reservate`;
-      const data = await apiPostFormUrl<Record<string, unknown>>(url, buildPurchaseFormBody(payload));
+      const data = await apiPostFormUrl<Record<string, unknown>>(
+        url,
+        buildPurchaseFormBody(payload),
+      );
       const result = parsePurchaseResult(data);
       if (result.purchaseId == null && result.reservationId == null) {
         throw new Error("El servidor no confirmó la compra.");
@@ -1988,7 +2128,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
      */
     async previewPurchase(payload: InitialPurchasePayload) {
       const url = `${baseUrl}/api/brand/${payload.brandSlug}/location/${payload.locationSlug}/reservation/reservate`;
-      await apiPostFormUrl<Record<string, unknown> | null>(
+      const data = await apiPostFormUrl<Record<string, unknown> | null>(
         url,
         buildPurchaseFormBody({
           ...payload,
@@ -1997,6 +2137,8 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
           checkoutToken: undefined,
         }),
       );
+      const total = readPurchaseTotal(data);
+      if (total !== undefined) return { total };
     },
 
     async initialPurchase(payload: InitialPurchasePayload) {

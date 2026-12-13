@@ -13,7 +13,8 @@ export type Brand = {
   /** La API lo expone en el payload publico de marca; el fancy v1 lo usa igual. */
   gafapayClientSecret?: string | null;
   /** Prefijo/código de la marca (Q/GTQ, €/EUR, $/MXN). */
-  currency?: { prefix: string; suffix: string; code: string };
+  currency?: CheckoutCurrency;
+  storeCreditCurrency?: CheckoutCurrency | null;
 };
 
 export type Location = {
@@ -388,6 +389,7 @@ export type CheckoutCurrency = {
   prefix: string;
   suffix: string;
   code: string;
+  locale?: string;
 };
 
 /**
@@ -400,11 +402,17 @@ export type CheckoutConfig = {
   locationSlug: string;
   meetingId?: number;
   currency: CheckoutCurrency;
+  /** Explicit studio currency, or null when the legacy formatter supplied a fallback. */
+  storeCreditCurrency?: CheckoutCurrency | null;
   paymentMethods: FrontPaymentMethod[];
   termsConditionsLink?: string | null;
   giftCardsEnabled: boolean;
   discountCodesEnabled: boolean;
   canRedeemStoreCredit: boolean;
+  /** Saldo del bloque `user` de create-form-template. */
+  storeCreditBalance?: number;
+  /** Minimum card charge in the studio currency, expressed in major units. */
+  minimumCardCharge?: number;
   /** Solo lo que la clase acepta; en checkout sin clase, el catalogo completo. */
   combos: CatalogItem[];
   memberships: CatalogItem[];
@@ -499,6 +507,7 @@ export type InitialPurchasePayload = {
   csrfToken?: string | null;
   discountCode?: string | null;
   giftCode?: string | null;
+  usedStoreCredit?: number;
   /**
    * SOLO para el checkout alojado (Recurrente), donde el token lo emite la
    * pasarela al abrirse. Mandarlo en un cobro normal hace que gafa.fit registre
@@ -524,6 +533,7 @@ export type InitialPurchasePayload = {
 export type InitialPurchaseResult = {
   purchaseId?: number | null;
   checkoutToken?: string | null;
+  total?: number;
   /** Lo que `reservate` devuelve en `reservation[0].id` (compra + clase). */
   reservationId?: number;
   /** Si el servidor metió la clase en waitlist (`reservation[0].is_waitlist`). */
@@ -666,6 +676,15 @@ export type CheckoutWarningNotice = {
   occurredAt?: string;
 };
 
+export type CatalogListOptions = {
+  /**
+   * Incluye lo que el socio marcó `hide_in_front`. Solo para resolver un link
+   * directo (`?paquete=`): los catálogos normales nunca lo pasan, así que lo
+   * oculto sigue sin listarse.
+   */
+  includeHidden?: boolean;
+};
+
 export type GafaClient = {
   reportCheckoutWarning?(message: string, notice?: CheckoutWarningNotice): void;
   listBrands(): Promise<Brand[]>;
@@ -675,10 +694,10 @@ export type GafaClient = {
   listMeetings(filters?: MeetingFilters): Promise<Meeting[]>;
   /** Una clase por id, para abrir su reserva sin pasar por el calendario. */
   getMeeting?(payload: MeetingLookup): Promise<Meeting | null>;
-  listCombos(brandSlug: string): Promise<CatalogItem[]>;
-  listMemberships(brandSlug: string): Promise<CatalogItem[]>;
+  listCombos(brandSlug: string, options?: CatalogListOptions): Promise<CatalogItem[]>;
+  listMemberships(brandSlug: string, options?: CatalogListOptions): Promise<CatalogItem[]>;
   /** Tienda (agua, proteína, etc.). Opcional: si el endpoint no existe, []. */
-  listProducts?(brandSlug: string): Promise<CatalogItem[]>;
+  listProducts?(brandSlug: string, options?: CatalogListOptions): Promise<CatalogItem[]>;
   getProfile(): Promise<UserProfile | null>;
   listRegistrationFields(brandSlug: string): Promise<CustomFieldGroup[]>;
   listUserCredits(brandSlug: string): Promise<UserCredit[]>;
@@ -744,7 +763,7 @@ export type GafaClient = {
    * Preflight de `/reservate` con `test=true`, antes de GafaPay.
    * 200 (purchase null) = se puede cobrar. 422 = regla de bloqueo; no hay cargo.
    */
-  previewPurchase?(payload: InitialPurchasePayload): Promise<void>;
+  previewPurchase?(payload: InitialPurchasePayload): Promise<{ total?: number } | void>;
   /** Solo Recurrente / checkout alojado: crea la compra pendiente. */
   initialPurchase?(payload: InitialPurchasePayload): Promise<InitialPurchaseResult>;
   pollInitialPurchaseStatus?(payload: {

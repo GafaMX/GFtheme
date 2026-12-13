@@ -21,6 +21,8 @@
 export type GafaPayLineItem = {
   name: string;
   unitPrice: number;
+  /** Informational line total (unitPrice × quantity). */
+  totalPrice?: number;
   quantity: number;
   product_type: string;
   product_id: number;

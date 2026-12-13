@@ -111,6 +111,7 @@ export function enrollmentLineItems(
     {
       name,
       unitPrice,
+      totalPrice: unitPrice,
       quantity: 1,
       product_type: "App\\Models\\Combos\\Combos",
       product_id: productId,

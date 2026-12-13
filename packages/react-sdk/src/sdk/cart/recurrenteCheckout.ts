@@ -83,7 +83,7 @@ export async function pollRecurrenteUntilDone(options: {
     await Promise.race([wait(POLL_MS), cancel]);
   }
 
-  throw new Error("El pago sigue pendiente. Si ya pagaste, pulsa «Revisar pago».");
+  throw new Error("El pago sigue pendiente. Revisa tus compras antes de intentar de nuevo.");
 }
 
 /**

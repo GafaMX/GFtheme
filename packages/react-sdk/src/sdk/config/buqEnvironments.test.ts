@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BUQ_ENVIRONMENTS,
   parseBuqEnvironmentId,
@@ -179,6 +179,27 @@ describe("buq environments", () => {
     });
     expect(on.classRatings).toEqual({ enabled: true, rateClass: true, rateCoach: false });
     expect(legacyOptionsToConfig({ COMPANY_ID: 80 }).classRatings).toBeUndefined();
+  });
+
+  it.each([
+    [10, 10],
+    ["10", 10],
+    ["10.5", 10.5],
+    ["abc", undefined],
+    [undefined, undefined],
+    ["", undefined],
+    [-1, undefined],
+    [null, undefined],
+  ])("ignora o convierte el mínimo de tarjeta %j sin bloquear el SDK", (value, expected) => {
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const opts = value === undefined ? {} : { MINIMUM_CARD_CHARGE: value };
+      expect(legacyOptionsToConfig({ COMPANY_ID: 1, ...opts }).minimumCardCharge).toBe(expected);
+      expect(parseGafaSdkConfig({ companyId: 1, minimumCardCharge: value }).minimumCardCharge).toBe(expected);
+      expect(warning).toHaveBeenCalledTimes(value !== undefined && expected === undefined ? 2 : 0);
+    } finally {
+      warning.mockRestore();
+    }
   });
 
   it("MEMBERSHIP_ENROLLMENT del embed llega al config", () => {
