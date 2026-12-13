@@ -67,8 +67,8 @@ export function instrumentClient(client: GafaClient, tracker: SdkTracker): GafaC
       const { id } = tracker.getUser();
       authEpoch++;
       client.logout();
-      tracker.track({ event: "auth.logged_out", widget: "auth", user_id: id });
       tracker.setUserId(null);
+      tracker.track({ event: "auth.logged_out", widget: "auth", user_id: id });
     },
     async register(payload) {
       const result = await client.register(payload);

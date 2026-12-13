@@ -189,7 +189,8 @@ describe("sdk.concierge.mount", () => {
       expect(document.body.textContent).toContain("Drop-in");
     });
     const buy = Array.from(document.querySelectorAll("[data-gafa-concierge-catalog] button")).find((button) => button.textContent?.includes("Comprar"));
-    buy?.click();
+    expect(buy).toBeTruthy();
+    fireEvent.click(buy!);
     await waitFor(() => {
       expect(document.querySelector(".gafa-checkout-overlay")).toBeTruthy();
       expect(document.querySelector("[data-gafa-concierge-dialog]")).toBeNull();

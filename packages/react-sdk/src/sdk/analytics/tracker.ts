@@ -75,7 +75,8 @@ export function createSdkTracker(config: TrackerConfig): SdkTracker {
     const props = { ...(input.props ?? {}) };
     delete props.user_name;
     delete props.user_email;
-    if (PROFILE_EVENTS.has(input.event)) {
+    const eventUserId = input.user_id ?? userId;
+    if (eventUserId === userId && PROFILE_EVENTS.has(input.event)) {
       if (userName) props.user_name = userName;
       if (userEmail) props.user_email = userEmail;
     }
@@ -86,7 +87,7 @@ export function createSdkTracker(config: TrackerConfig): SdkTracker {
       company_id: config.companyId,
       brand_id: input.brand_id ?? config.brandId ?? null,
       location_id: input.location_id ?? null,
-      user_id: input.user_id ?? userId,
+      user_id: eventUserId,
       widget: input.widget ?? null,
       sdk_version: sdkVersion,
       host: page.host,
