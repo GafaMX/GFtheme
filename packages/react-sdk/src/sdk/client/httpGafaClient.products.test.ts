@@ -87,6 +87,10 @@ describe("getCheckoutConfig store tab", () => {
         return new Response(
           `<div class="CreateReservationFancy--urlReservation">/reservate</div>
            <div class="CreateReservationFancy--productsSelection">[{"id":9,"name":"Agua","price":40,"price_final":40}]</div>
+           <div class="CreateReservationFancy--canRedeemStoreCredit">1</div>
+           <div class="CreateReservationFancy--minimumCardCharge">1.50</div>
+           <div class="CreateReservationFancy--user">{"id":4412,"total_store_credit":"72.35"}</div>
+           <div class="CreateReservationFancy--currency">{"prefijo":"Q","sufijo":"GTQ","code3":"GTQ","locale":"es-GT"}</div>
            <div class="CreateReservationFancy--payment_types">[]</div>`,
           { status: 200, headers: { "Content-Type": "text/html" } },
         );
@@ -106,6 +110,39 @@ describe("getCheckoutConfig store tab", () => {
     expect(formUrl).toContain("default_store_tab=products");
     expect(formUrl).not.toContain("meetings_id=");
     expect(config?.products).toEqual([expect.objectContaining({ id: 9, name: "Agua", type: "product" })]);
+    expect(config).toMatchObject({
+      canRedeemStoreCredit: true,
+      minimumCardCharge: 1.50,
+      storeCreditBalance: 72.35,
+      currency: { prefix: "Q", suffix: "GTQ", code: "GTQ", locale: "es-GT" },
+    });
+  });
+
+  it.each([
+    [null, null, "", false],
+    [{ prefijo: "$" }, { prefijo: "$" }, "", false],
+    [{ prefijo: "$" }, { prefijo: "£", code3: "GBP", locale: "en-GB" }, "GBP", true],
+  ])("requiere el código de moneda del fancy o la marca", async (fancyCurrency, brandCurrency, code, enabled) => {
+    writeStoredToken("tok-test");
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/brand?") || url.endsWith("/api/brand")) {
+        return jsonResponse({ data: [{ id: 1, name: "Fitspin", slug: "fitspin", currency: brandCurrency }] });
+      }
+      if (url.includes("/api/me")) {
+        return jsonResponse({ id: 4412, name: "Ana", email: "ana@fitspin.mx" });
+      }
+      return new Response(
+        `<div class="CreateReservationFancy--urlReservation">/reservate</div>
+         <div class="CreateReservationFancy--canRedeemStoreCredit">1</div>
+         <div class="CreateReservationFancy--currency">${JSON.stringify(fancyCurrency)}</div>`,
+        { status: 200, headers: { "Content-Type": "text/html" } },
+      );
+    }));
+    const config = await client().getCheckoutConfig?.({ brandSlug: "fitspin", locationSlug: "fitspin-lomas" });
+    expect(config?.currency.code).toBe(code);
+    expect(config?.canRedeemStoreCredit).toBe(enabled);
+    if (enabled) expect(config?.currency.locale).toBe("en-GB");
   });
 
   it("con clase no manda default_store_tab", async () => {

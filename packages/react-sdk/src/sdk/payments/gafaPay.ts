@@ -36,7 +36,7 @@ export type GafaPayLineItem = {
   site_id?: string;
   /** `membership` marca la línea como subscribable en GAFApay. */
   type?: string;
-  /** Precio ya descontado (gafa.fit manda unitPrice lleno + totalPrice). */
+  /** Total informativo de la línea. GAFApay cobra unitPrice × quantity. */
   totalPrice?: number;
 };
 

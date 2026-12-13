@@ -56,3 +56,11 @@ export function humanizeCheckoutError(raw?: string | null): string {
   if (text.length <= 90 && !/ERROR-\d+|unpkg|TypeError|undefined/i.test(text)) return text;
   return "No pudimos completar el pago. Inténtalo de nuevo.";
 }
+
+export function isUncertainPaymentError(error: unknown): boolean {
+  const failure = error as { status?: number; name?: string; message?: string } | null;
+  const message = typeof error === "string" ? error : failure?.message ?? "";
+  return failure?.status === 0 || (failure?.status ?? 0) >= 500 ||
+    /^(?:AbortError|NetworkError|TimeoutError)$/.test(failure?.name ?? "") ||
+    /time[ -]?out|timed out|network|failed to fetch|connection (?:reset|lost)|server error|no pudimos conectar|error de red|tiempo de espera/i.test(message);
+}
