@@ -138,7 +138,7 @@ describe("sdk tracker", () => {
     } as unknown as GafaClient;
 
     tracker.setUser(profile);
-    tracker.track({ event: "reservation.confirmed" });
+    for (let i = 0; i < 7; i++) tracker.track({ event: "reservation.confirmed" });
     const wrapped = instrumentClient(client, tracker);
     const pending = wrapped.getProfile();
     wrapped.logout();
@@ -146,8 +146,10 @@ describe("sdk tracker", () => {
     await pending;
 
     expect(tracker.getUser()).toEqual({ id: null, name: null, email: null });
-    tracker.heartbeat(["meetings-calendar"]);
-    expect(String(fetchMock.mock.calls[0][1].body)).not.toMatch(/user_name|user_email|Ana Ruiz|ana@example.org/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const batch = String(fetchMock.mock.calls[0][1].body);
+    expect(batch).toContain("auth.logged_out");
+    expect(batch).not.toMatch(/user_name|user_email|Ana Ruiz|ana@example.org/);
   });
 
   it("envuelve login y reserva sin cambiar el resultado", async () => {
