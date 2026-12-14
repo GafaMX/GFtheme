@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, waitFor } from "@testing-library/react";
-import { bootGafaSdk, bootGafaSdkFromDom, startEmbedWhenReady, type EmbedHostWindow } from "./embed";
+import { act, fireEvent, waitFor, within } from "@testing-library/react";
+import { bootGafaSdk, bootGafaSdkFromDom, bootGafaSdkFromDomWithRemote, startEmbedWhenReady, type EmbedHostWindow } from "./embed";
 import { parseGafaSdkConfig } from "./config";
 import { clearPasswordResetLink } from "./auth/passwordResetLink";
 import { useCartStore } from "./cart/cartStore";
 import { captureCheckoutDeepLink } from "./cart/checkoutDeepLink";
+import { createMockGafaClient } from "./client/gafaClient";
+import { clearStoredToken, writeStoredToken } from "./client/tokenStorage";
 
 const OPTIONS_JSON = JSON.stringify({
   GAFA_FIT_URL: "https://example.gafa.fit",
@@ -119,6 +121,21 @@ describe("embed drop-in", () => {
       window.removeEventListener("gafa-sdk:mount-error", listener);
     }
   });
+
+  it.each([bootGafaSdkFromDom, bootGafaSdkFromDomWithRemote])(
+    "%s reports invalid options JSON to the loader",
+    async (boot) => {
+      document.body.innerHTML = '<script data-gf-options type="application/json">{</script>';
+      const listener = vi.fn();
+      window.addEventListener("gafa-sdk:mount-error", listener, { once: true });
+      try {
+        await expect(Promise.resolve().then(() => boot())).rejects.toThrow(SyntaxError);
+        expect(listener).toHaveBeenCalledOnce();
+      } finally {
+        window.removeEventListener("gafa-sdk:mount-error", listener);
+      }
+    },
+  );
 
   it("startEmbedWhenReady arranca enseguida si el DOM ya está listo", () => {
     mountHost();
@@ -539,6 +556,64 @@ describe("embed: link directo al checkout", () => {
     window.history.replaceState(null, "", "/");
     bootGafaSdkFromDom(document, window, { useMockClient: true });
     expect(opens).not.toHaveBeenCalled();
+  });
+
+  it("conserva la reserva y el checkout del calendario al rearrancar con un enlace de compra", async () => {
+    const mock = createMockGafaClient();
+    const runtime = {
+      client: {
+        ...mock,
+        async listMeetings() {
+          const [meeting] = await mock.listMeetings();
+          return [{ ...meeting, startsAt: new Date(Date.now() + 86_400_000).toISOString(), hasSeatMap: false }];
+        },
+        async getReservationContext(request: Parameters<NonNullable<typeof mock.getReservationContext>>[0]) {
+          return { ...await mock.getReservationContext!(request), seatMap: null, paymentOptions: [] };
+        },
+      },
+    };
+    mountHost();
+    const root = document.body.appendChild(document.createElement("div"));
+    writeStoredToken("calendar-session");
+    try {
+      const sdk = bootGafaSdkFromDom(document, window, runtime);
+      const mounted = sdk.mountCalendar(root, { view: "week" });
+      const meeting = await waitFor(() => {
+        const button = root.querySelector<HTMLButtonElement>("button.gafa-meeting-card:not(:disabled)");
+        expect(button).not.toBeNull();
+        return button!;
+      });
+      useCartStore.getState().addItem({
+        id: 1, type: "combo", name: "Clase", price: 10, priceLabel: "$10", brandSlug: "demo-studio",
+      });
+      const lines = useCartStore.getState().lines;
+      const opens = vi.fn();
+      sdk.on("buq:checkout:opening", opens);
+      fireEvent.click(meeting);
+      const reserve = document.querySelector<HTMLElement>(".gafa-reservation-overlay")!;
+      expect(reserve).not.toBeNull();
+      window.history.replaceState(null, "", "/?paquete=1");
+      expect(bootGafaSdkFromDom(document, window, runtime)).toBe(sdk);
+      expect(document.querySelector(".gafa-reservation-overlay")).toBe(reserve);
+      expect(useCartStore.getState().lines).toBe(lines);
+
+      fireEvent.click(await within(reserve).findByRole("button", { name: "Comprar y reservar" }));
+      const checkout = await waitFor(() => {
+        const modal = document.querySelector(".gafa-checkout-overlay");
+        expect(modal).not.toBeNull();
+        return modal;
+      });
+      const checkoutLines = useCartStore.getState().lines;
+      expect(bootGafaSdkFromDom(document, window, runtime)).toBe(sdk);
+      expect(document.querySelector(".gafa-checkout-overlay")).toBe(checkout);
+      expect(useCartStore.getState().lines).toBe(checkoutLines);
+      expect(window.location.search).toBe("?paquete=1");
+      expect(opens).not.toHaveBeenCalled();
+      act(() => mounted.unmount());
+      expect(sdk.isCheckoutOpen()).toBe(false);
+    } finally {
+      clearStoredToken();
+    }
   });
 
   it("sin param (o con un id inválido) no abre nada ni toca el carrito", () => {
