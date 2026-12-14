@@ -92,7 +92,7 @@ export type GafaSdk = {
   track: SdkTracker["track"];
   heartbeat(widgets: string[]): void;
   setBrowserBannerDisabled(disabled: boolean): void;
-  deferCheckoutDeepLink(open: () => void): boolean;
+  isCheckoutOpen(): boolean;
   /**
    * Listo para `mount` / `openCheckout`. El IIFE también expone
    * `window.GafaSdkReady` (misma promesa) desde que carga el script.
@@ -269,15 +269,6 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
   const mounts = new Set<MountedWidget>();
   const mountsByElement = new WeakMap<Element, MountedWidget>();
   const conciergeHosts = new Set<HTMLElement>();
-  let deferredCheckoutLink: (() => void) | undefined;
-  let pendingHostedCheckout: CheckoutOpenHandle | undefined;
-
-  function resumeCheckoutDeepLink() {
-    const open = deferredCheckoutLink;
-    deferredCheckoutLink = undefined;
-    open?.();
-  }
-
   let checkedBrowserBanner = false;
   let unmountBrowserBanner: (() => void) | undefined;
   prefetchCheckoutCatalog(queryClient, client);
@@ -387,10 +378,8 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
   }
 
   const sdk: GafaSdk = {
-    deferCheckoutDeepLink(open) {
-      if (!activeCheckout && !activeReservation && !pendingHostedCheckout) return false;
-      deferredCheckoutLink = open;
-      return true;
+    isCheckoutOpen() {
+      return Boolean(activeCheckout || activeReservation);
     },
     setBrowserBannerDisabled(disabled) {
       if (Boolean(config.disableOpenInBrowserBanner) === disabled) return;
@@ -592,7 +581,6 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
           mounted.unmount();
           host.remove();
           events.emit("buq:checkout:closed", context);
-          if (!activeCheckout && !activeReservation && !pendingHostedCheckout) resumeCheckoutDeepLink();
         });
       };
 
@@ -600,36 +588,11 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
       const handle: CheckoutOpenHandle = { type: "checkout", context, close };
       activeCheckout = handle;
 
-      const checkoutClient: GafaClient = { ...client };
-      if (client.initialPurchase) {
-        const initialPurchase = client.initialPurchase.bind(client);
-        checkoutClient.initialPurchase = async (payload) => {
-          pendingHostedCheckout = handle;
-          const result = await initialPurchase(payload);
-          if (result.purchaseId == null && pendingHostedCheckout === handle) pendingHostedCheckout = undefined;
-          return result;
-        };
-      }
-      if (client.pollInitialPurchaseStatus) {
-        const poll = client.pollInitialPurchaseStatus.bind(client);
-        checkoutClient.pollInitialPurchaseStatus = async (payload) => {
-          const result = await poll(payload);
-          if (result.code === -1 && pendingHostedCheckout === handle) pendingHostedCheckout = undefined;
-          return result;
-        };
-      }
       const mounted = mount(
         host,
         <CheckoutModal
-          client={checkoutClient}
+          client={client}
           {...props}
-          onCompleted={(result) => {
-            if (pendingHostedCheckout === handle) pendingHostedCheckout = undefined;
-            props.onCompleted?.(result);
-            if (deferredCheckoutLink && activeCheckout === handle && !activeReservation) {
-              queueMicrotask(resumeCheckoutDeepLink);
-            }
-          }}
           captcha={props.captcha ?? captcha}
           onClose={close}
           gafaPayFrontUrl={props.gafaPayFrontUrl ?? config.gafaPayFrontUrl}
@@ -670,7 +633,6 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
           mounted.unmount();
           host.remove();
           events.emit("buq:checkout:closed", context);
-          if (!activeCheckout && !activeReservation && !pendingHostedCheckout) resumeCheckoutDeepLink();
         });
         onClose?.();
       };
@@ -832,8 +794,6 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
       unsubGuardAuth();
       unsubAuth();
       cartGuard?.stop();
-      deferredCheckoutLink = undefined;
-      pendingHostedCheckout = undefined;
       activeCheckout = null;
       activeAccount = null;
       activeReservation = null;
@@ -846,7 +806,6 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
         );
       }
       queryClient.clear();
-      if (!options.client) rawClient.dispose?.();
       tracker.dispose();
     }
   };

@@ -102,7 +102,7 @@ export function takeCheckoutDeepLink(): CheckoutDeepLink | null {
 }
 
 type DeepLinkOpener = {
-  deferCheckoutDeepLink?(open: () => void): boolean;
+  isCheckoutOpen?(): boolean;
   openCheckout(props: {
     preselect: { type: CartLineType; id: number };
     skipCatalog: boolean;
@@ -115,25 +115,26 @@ type DeepLinkOpener = {
  * ese único artículo y abre el checkout. `true` si abrió algo.
  */
 export function openCheckoutDeepLink(sdk: DeepLinkOpener): boolean {
+  if (sdk.isCheckoutOpen?.()) {
+    captured = null;
+    return false;
+  }
   const link = takeCheckoutDeepLink();
   if (!link) return false;
-  const open = () => {
-    try {
-      const cart = useCartStore.getState();
-      cart.replaceLines([]);
-      cart.clearReservation();
-      sdk.openCheckout({
-        preselect: { type: link.type, id: link.id },
-        skipCatalog: true,
-        deepLink: true,
-      });
-      return true;
-    } catch (error) {
-      console.warn("[gafa-sdk] No se pudo abrir el link directo:", error instanceof Error ? error.message : error);
-      return false;
-    }
-  };
-  return sdk.deferCheckoutDeepLink?.(open) ? false : open();
+  try {
+    const cart = useCartStore.getState();
+    cart.replaceLines([]);
+    cart.clearReservation();
+    sdk.openCheckout({
+      preselect: { type: link.type, id: link.id },
+      skipCatalog: true,
+      deepLink: true,
+    });
+    return true;
+  } catch (error) {
+    console.warn("[gafa-sdk] No se pudo abrir el link directo:", error instanceof Error ? error.message : error);
+    return false;
+  }
 }
 
 const MISS_COPY = {

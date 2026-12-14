@@ -8,6 +8,7 @@ const ENCRYPTION_KEY = "z9kFLKUk@5SF8FD*J*Lz";
 
 let activeStorageKey = STORAGE_KEY;
 let syncLegacy = true;
+const memory = new Map<string, string>();
 
 function hostOf(apiBaseUrl: string): string | null {
   try {
@@ -39,130 +40,61 @@ export function configureTokenStorage(apiBaseUrl?: string): void {
   syncLegacy = production;
 }
 
-// The legacy widget checks whether the stored string is truthy.
-const LOGGED_OUT = "";
-const OLD_LOGOUT = "gafa-sdk:removed:v1";
-const REVISION_SUFFIX = "::revision";
-
-type Session = { raw: string | null; token: string | null; revision: number; pending: boolean };
-const sessions = new Map<string, Session>();
-
-function readAuthValue(storage: Storage, key: string): string | null {
-  return storage.getItem(key) ?? storage.getItem(key);
-}
-
-function revisionNumber(value: string): number {
-  const revision = Number(value);
-  return Number.isSafeInteger(revision) && revision > 0 ? revision : 0;
-}
-
-function revisionEntry(storage: Storage | null, key: string): string {
-  return storage?.getItem(key + REVISION_SUFFIX) ?? "";
-}
-
-function storedRevision(storage: Storage, key: string, raw: string): number {
-  // The legacy key keeps its ciphertext or an empty logout marker. The fingerprint binds the
-  // revision to that exact write without keeping a second copy of the token.
-  const [revision, fingerprint] = revisionEntry(storage, key).split(":");
-  return fingerprint === CryptoJS.SHA256(raw).toString() ? revisionNumber(revision) : 0;
-}
-
-function synchronize(key: string, event?: StorageEvent): Session | undefined {
-  const current = sessions.get(key);
+export function readStoredToken(): string | null {
+  if (typeof window === "undefined") return null;
+  const key = activeStorageKey;
+  let encrypted: string | null;
   try {
     const storage = window.localStorage;
-    if (!storage || (event && event.storageArea !== storage)) return current;
-    const raw = readAuthValue(storage, key);
-    if (raw === null) {
-      // A missing read alone is ambiguous. A matching deletion event or clear()
-      // confirms it, including deletions from older SDK versions.
-      if (event?.newValue === null && !current?.pending &&
-          (event.key === null || (current && event.oldValue === current.raw))) {
-        const cleared = { raw: null, token: null, revision: current?.revision ?? 0, pending: false };
-        sessions.set(key, cleared);
-        return cleared;
-      }
-      return current;
-    }
-    if (current?.raw === raw) return current;
-
-    const revision = storedRevision(storage, key, raw);
-    if (current && ((revision > 0 && revision <= current.revision) ||
-        (current.pending && revision <= current.revision))) return current;
-
-    let token: string | null = null;
-    if (raw !== LOGGED_OUT && raw !== OLD_LOGOUT) {
-      token = CryptoJS.AES.decrypt(raw, ENCRYPTION_KEY).toString(CryptoJS.enc.Utf8) || null;
-      if (!token) return current;
-    }
-    const next = { raw, token, revision: Math.max(revision, current?.revision ?? 0), pending: false };
-    sessions.set(key, next);
-    return next;
+    if (!storage) return memory.get(key) ?? null;
+    encrypted = storage.getItem(key) ?? storage.getItem(key);
   } catch {
-    return current;
+    return memory.get(key) ?? null;
+  }
+
+  memory.delete(key);
+  if (!encrypted || encrypted === "gafa-sdk:removed:v1") return null;
+  try {
+    const token = CryptoJS.AES.decrypt(encrypted, ENCRYPTION_KEY).toString(CryptoJS.enc.Utf8);
+    if (token) memory.set(key, token);
+    return token || null;
+  } catch {
+    return null;
   }
 }
 
-export function readStoredToken(): string | null {
-  return typeof window === "undefined" ? null : synchronize(activeStorageKey)?.token ?? null;
+export function writeStoredToken(token: string): void {
+  if (typeof window === "undefined") return;
+  memory.set(activeStorageKey, token);
+  try {
+    const encrypted = CryptoJS.AES.encrypt(token, ENCRYPTION_KEY).toString();
+    window.localStorage?.setItem(activeStorageKey, encrypted);
+  } catch {
+    // Keep the session in this page while storage is unavailable.
+  }
+  if (syncLegacy) syncLegacySdkToken(token);
+  notifyAuthChanged();
 }
 
-function updateSession(token: string | null, expectedToken?: string): boolean | Promise<boolean> {
-  if (typeof window === "undefined") return false;
-  const key = activeStorageKey;
-  const legacy = syncLegacy;
-
-  function commit(): boolean {
-    const previous = synchronize(key);
-    if (expectedToken !== undefined && previous?.token !== expectedToken) return true;
-    let lastRevision = previous?.revision ?? 0;
-    try {
-      const [stored] = revisionEntry(window.localStorage, key).split(":");
-      lastRevision = Math.max(lastRevision, revisionNumber(stored));
-    } catch {
-      // Storage may be unavailable even when a session is cached.
-    }
-    const revision = Math.max(Date.now(), lastRevision + 1);
-    const raw = token === null ? LOGGED_OUT : CryptoJS.AES.encrypt(token, ENCRYPTION_KEY).toString();
-    // The legacy methods can write or remove this key. Do that first so the
-    // verified SDK state is always the final write under the auth lock.
-    if (legacy) syncLegacySdkToken(token);
-    let persisted = false;
-    try {
-      const storage = window.localStorage;
-      storage.setItem(key, raw);
-      persisted = readAuthValue(storage, key) === raw;
-      if (persisted) {
-        storage.setItem(key + REVISION_SUFFIX, revision + ":" + CryptoJS.SHA256(raw).toString());
+export function clearStoredToken(): void {
+  if (typeof window === "undefined") return;
+  memory.delete(activeStorageKey);
+  if (syncLegacy) syncLegacySdkToken(null);
+  try {
+    const storage = window.localStorage;
+    if (storage) {
+      try {
+        storage.removeItem(activeStorageKey);
+      } catch {
+        // The WebView may still allow overwriting the key.
       }
-    } catch {
-      // Blocked storage leaves the new state in this document only.
+      const remaining = storage.getItem(activeStorageKey) ?? storage.getItem(activeStorageKey);
+      if (remaining) storage.setItem(activeStorageKey, "");
     }
-    sessions.set(key, { raw, token, revision, pending: !persisted });
-    notifyAuthChanged();
-    return persisted;
+  } catch {
+    // The session can only be cleared in memory while storage is unavailable.
   }
-
-  const locks = window.navigator.locks;
-  if (!locks) return commit();
-  // Auth mutations share one exclusive lock per origin and token namespace.
-  // If the browser denies Web Locks, the single-key state write still works.
-  let started = false;
-  return locks.request(key, () => {
-    started = true;
-    return commit();
-  }).catch((error: unknown) => {
-    if (started) throw error;
-    return commit();
-  });
-}
-
-export function writeStoredToken(token: string): boolean | Promise<boolean> {
-  return updateSession(token);
-}
-
-export function clearStoredToken(expectedToken?: string): boolean | Promise<boolean> {
-  return updateSession(null, expectedToken);
+  notifyAuthChanged();
 }
 
 /**
@@ -199,16 +131,8 @@ export function subscribeToAuthChanges(listener: () => void): () => void {
   if (typeof window === "undefined") return () => undefined;
 
   window.addEventListener(AUTH_CHANGED_EVENT, listener);
-  function onStorage(event: StorageEvent) {
-    if (event.key !== null && event.key !== activeStorageKey &&
-        event.key !== activeStorageKey + REVISION_SUFFIX) return;
-    synchronize(activeStorageKey, event);
-    listener();
-  }
-  window.addEventListener("storage", onStorage);
 
   return () => {
     window.removeEventListener(AUTH_CHANGED_EVENT, listener);
-    window.removeEventListener("storage", onStorage);
   };
 }

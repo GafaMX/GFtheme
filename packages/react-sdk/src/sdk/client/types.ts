@@ -773,9 +773,7 @@ export type GafaClient = {
     pendingPurchaseId: number;
   }): Promise<InitialPurchaseStatus>;
   login(credentials: AuthCredentials): Promise<{ access_token: string }>;
-  /** False means the session was cleared in this window only. */
-  logout(): void | boolean | Promise<boolean>;
-  dispose?(): void;
+  logout(): Promise<void>;
   register(payload: RegisterPayload): Promise<{ url?: string }>;
   requestPasswordReset(payload: PasswordResetRequestPayload): Promise<void>;
   resetPassword(payload: PasswordResetPayload): Promise<void>;
