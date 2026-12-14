@@ -54,7 +54,6 @@ import { toFormBody } from "./formBody";
 import {
   clearStoredToken,
   readStoredToken,
-  subscribeToAuthChanges,
   writeStoredToken,
 } from "./tokenStorage";
 import { readHasSeatMap } from "./seatMapHint";
@@ -513,26 +512,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
   // Las reservas se pintan en la hora de la SEDE, no en la del navegador: una
   // clase de Cancún (UTC-5) vista desde CDMX salía una hora antes.
   const brandTimeZoneBySlug = new Map<string, string>();
-  // Cache en memoria para no desencriptar en cada request, pero SIEMPRE se
-  // resincroniza con localStorage: el login puede ocurrir en otra instancia del
-  // cliente (otro mount / otro widget root) y dejar esta copia vieja en null.
-  // Si eso pasa, getProfile() devolvia null, el calendario borraba el token
-  // recien escrito y el siguiente clic pedia login otra vez con "Mi cuenta" en verde.
-  let token: string | null = readStoredToken();
-
-  function syncTokenFromStorage(): string | null {
-    token = readStoredToken();
-    return token;
-  }
-
-  if (typeof window !== "undefined") {
-    subscribeToAuthChanges(() => {
-      syncTokenFromStorage();
-    });
-  }
-
-  function authHeaders(): Record<string, string> {
-    syncTokenFromStorage();
+  function authHeaders(token = readStoredToken()): Record<string, string> {
     const headers: Record<string, string> = {
       Accept: "application/json",
       "GAFAFIT-COMPANY": String(config.companyId),
@@ -608,14 +588,18 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
   // va a la red. La llave incluye el Authorization para no cruzar sesiones.
   const inflightGets = new Map<string, { promise: Promise<unknown>; shared: boolean }>();
 
-  async function apiGet<T>(path: string, params?: Record<string, string | number | boolean | undefined>): Promise<T> {
+  async function apiGet<T>(
+    path: string,
+    params?: Record<string, string | number | boolean | undefined>,
+    token?: string,
+  ): Promise<T> {
     const url = new URL(`${baseUrl}/api${path}`);
     Object.entries(params ?? {}).forEach(([key, value]) => {
       if (value !== undefined) url.searchParams.set(key, String(value));
     });
 
     const href = url.toString();
-    const headers = authHeaders();
+    const headers = authHeaders(token);
     const key = `${headers.Authorization ?? ""}\n${href}`;
 
     const pending = inflightGets.get(key);
@@ -1145,7 +1129,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         .filter((item): item is CatalogItem => Boolean(item));
     };
 
-    if (!syncTokenFromStorage()) return load(publicPath);
+    if (!readStoredToken()) return load(publicPath);
     try {
       return await load(authedPath);
     } catch (error) {
@@ -1306,11 +1290,11 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
       // tanto hay un login nuevo, un 401 viejo en vuelo NO debe borrar el token
       // recien guardado (era exactamente el bug de "mapa ok → siguiente clic
       // pide login otra vez").
-      const usedToken = syncTokenFromStorage();
+      const usedToken = readStoredToken();
       if (!usedToken) return null;
 
       try {
-        const raw = await apiGet<RawUserProfile>("/me");
+        const raw = await apiGet<RawUserProfile>("/me", undefined, usedToken);
         const profile = normalizeProfile(raw);
 
         // El wallet a veces no viene en /me; el legacy lo pide aparte.
@@ -1330,10 +1314,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         return profile;
       } catch (error) {
         if (error instanceof GafaApiError && error.status === 401) {
-          if (readStoredToken() === usedToken) {
-            token = null;
-            clearStoredToken();
-          }
+          if (readStoredToken() === usedToken) clearStoredToken();
           return null;
         }
         throw error;
@@ -1366,7 +1347,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
     },
 
     async listUserCredits(brandSlug) {
-      if (!token || !brandSlug) return [];
+      if (!brandSlug || !readStoredToken()) return [];
       const response = await apiGet<PaginatedResponse<RawUserCredit>>(`/me/brand/${brandSlug}/credits`, {
         per_page: 100,
       });
@@ -1377,7 +1358,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
     },
 
     async listUserMemberships(brandSlug) {
-      if (!token || !brandSlug) return [];
+      if (!brandSlug || !readStoredToken()) return [];
       const acc: UserMembership[] = [];
       for (let page = 1; page <= 20; page += 1) {
         const response = await apiGet<PaginatedResponse<RawUserMembership>>(`/me/brand/${brandSlug}/memberships`, {
@@ -1400,7 +1381,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
     },
 
     async listUserReservations(brandSlug, when = "future") {
-      if (!token || !brandSlug) return [];
+      if (!brandSlug || !readStoredToken()) return [];
 
       const path = when === "past" ? "reservation-past" : "reservation-future";
       if (when !== "past") {
@@ -1428,7 +1409,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
     },
 
     async listUserPurchases(brandSlug) {
-      if (!token || !brandSlug) return [];
+      if (!brandSlug || !readStoredToken()) return [];
       const acc: UserPurchase[] = [];
       for (let page = 1; page <= 20; page += 1) {
         const response = await apiGet<PaginatedResponse<RawPurchase>>(`/me/brand/${brandSlug}/purchases`, {
@@ -1474,7 +1455,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
     },
 
     async getReservationRating(brandSlug, reservationId): Promise<ClassRating | null> {
-      const usedToken = syncTokenFromStorage();
+      const usedToken = readStoredToken();
       if (!usedToken || !brandSlug) return null;
       if (config.safeTestMode) {
         assertSafeTestRequest("GET", `${config.hubUrl || "https://hub.buq.partners"}/v1/ratings/mine`);
@@ -1494,7 +1475,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
     },
 
     async submitReservationRating(payload: SubmitClassRatingPayload): Promise<ClassRating> {
-      const usedToken = syncTokenFromStorage();
+      const usedToken = readStoredToken();
       if (!usedToken) throw new GafaApiError("Inicia sesión para calificar.", 401);
       if (config.safeTestMode) {
         assertSafeTestRequest("POST", `${config.hubUrl || "https://hub.buq.partners"}/v1/ratings`);
@@ -1526,7 +1507,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
     },
 
     async getUserActivityTotals(): Promise<UserActivityTotals> {
-      if (!token) {
+      if (!readStoredToken()) {
         return {
           reservedCount: 0,
           attendedCount: 0,
@@ -1596,7 +1577,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
      * creditos validos, perfil) para poder pintar un flujo 100% nativo.
      */
     async getReservationContext(payload: ReservationCheckoutPayload): Promise<ReservationContext> {
-      if (!token) throw new Error("Necesitas iniciar sesion para reservar.");
+      if (!readStoredToken()) throw new Error("Necesitas iniciar sesion para reservar.");
 
       const me = await apiGet<{ id: number }>("/me");
       const userProfileId = me.id;
@@ -1838,14 +1819,12 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         scope: "*",
       });
 
-      token = data.access_token;
-      writeStoredToken(token);
+      writeStoredToken(data.access_token);
 
       return { access_token: data.access_token };
     },
 
-    logout() {
-      token = null;
+    async logout() {
       clearStoredToken();
     },
 

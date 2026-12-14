@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadPersisted, useCartStore, type CartLine } from "./cartStore";
 
 const line: CartLine = {
@@ -14,6 +14,7 @@ const line: CartLine = {
 };
 
 afterEach(() => {
+  vi.restoreAllMocks();
   useCartStore.setState({ lines: [], reservation: null });
   localStorage.removeItem("gafa-sdk:cart-v1");
 });
@@ -105,4 +106,14 @@ describe("cartStore reservation", () => {
     expect(useCartStore.getState().reservation).toBeNull();
     expect(useCartStore.getState().lines).toEqual([line]);
   });
+});
+
+it("keeps an emptied cart cleared after reload even if native removal is dropped", async () => {
+  useCartStore.getState().addItem(line);
+  vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => undefined);
+  useCartStore.getState().resetAfterPurchase();
+
+  vi.resetModules();
+  const reloaded = await import("./cartStore");
+  expect(reloaded.loadPersisted()).toEqual({ lines: [], reservation: null });
 });
