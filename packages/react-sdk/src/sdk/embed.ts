@@ -132,9 +132,14 @@ export function bootGafaSdk(
     }
     latch.reject(error);
     resetReadyLatch(win);
-    documentRef.defaultView?.dispatchEvent(new Event("gafa-sdk:mount-error"));
+    reportMountError(documentRef);
     throw error;
   }
+}
+
+function reportMountError(documentRef: Document) {
+  const view = documentRef.defaultView;
+  if (view) view.dispatchEvent(new view.Event("gafa-sdk:mount-error"));
 }
 
 /**
@@ -149,7 +154,14 @@ export function bootGafaSdkFromDom(
   win: EmbedHostWindow = window as EmbedHostWindow,
   runtimeOptions?: RuntimeOptions,
 ): GafaSdk {
-  return bootGafaSdk(readLegacyOptionsFromDom(documentRef), documentRef, win, runtimeOptions);
+  let options: GafaSdkConfig;
+  try {
+    options = readLegacyOptionsFromDom(documentRef);
+  } catch (error) {
+    reportMountError(documentRef);
+    throw error;
+  }
+  return bootGafaSdk(options, documentRef, win, runtimeOptions);
 }
 
 /** DOM + Hub (fail-open) + query. */
@@ -158,7 +170,10 @@ export async function bootGafaSdkFromDomWithRemote(
   win: EmbedHostWindow = window as EmbedHostWindow,
   runtimeOptions?: RuntimeOptions,
 ): Promise<GafaSdk> {
-  const options = await readEmbedOptionsFromDom(documentRef);
+  const options = await readEmbedOptionsFromDom(documentRef).catch((error: unknown) => {
+    reportMountError(documentRef);
+    throw error;
+  });
   return bootGafaSdk(options, documentRef, win, runtimeOptions);
 }
 

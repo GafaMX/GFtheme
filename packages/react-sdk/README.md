@@ -22,7 +22,7 @@ Preselect a service with `?service=123` (id) or the v1 query `?filter_service=Pi
 
 If an in-app browser or WebView blocks browser storage, the calendar and SDK can still load. The SDK keeps tokens, preferences, and other SDK state in memory for the current page. Reloading the page can require signing in again.
 
-The notice appears on pages with SDK widgets when the storage probe fails. With working storage, the loader only shows it if an Instagram or Facebook/Messenger browser still has no mounted widget after nine seconds. The notice uses the studio’s language and offers Chrome on Android or Safari instructions on iPhone and iPad.
+The notice appears on pages with SDK widgets when the storage probe fails. With working storage, the loader only shows it in Instagram or Facebook/Messenger after a confirmed bundle load or SDK mount failure, as long as no widget has mounted. The notice uses the studio’s language and offers Chrome on Android or Safari instructions on iPhone and iPad.
 
 Closing the notice removes it from the page and sets the 24-hour first-party cookie `buq_aviso_navegador`. The SDK also records dismissal in session storage when available and remembers it on the current page. The notice sits above `.aw-tabs`, `[data-buq-dock]`, and fixed bottom navigation. Custom fixed docks can use `data-gafa-bottom-dock`.
 

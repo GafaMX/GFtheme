@@ -85,7 +85,7 @@ de overlays ni `MutationObserver`.
 
 Si Instagram, Facebook u otro navegador integrado bloquea el almacenamiento web, el calendario y el SDK siguen funcionando. La sesión de acceso, las preferencias y otros datos del SDK se guardan en memoria para la página actual. Al recargar, es posible que tengas que iniciar sesión de nuevo.
 
-El aviso «Abrir en tu navegador» aparece en páginas con widgets del SDK cuando falla la prueba de almacenamiento. Si el almacenamiento funciona, el loader solo muestra el aviso en Instagram o Facebook/Messenger cuando no se ha montado ningún widget en nueve segundos. El aviso usa el idioma del estudio. En Android ofrece abrir la página en Chrome. En iPhone y iPad indica cómo abrirla en Safari.
+El aviso «Abrir en tu navegador» aparece en páginas con widgets del SDK cuando falla la prueba de almacenamiento. Si el almacenamiento funciona, el loader solo muestra el aviso en Instagram o Facebook/Messenger si se confirma un fallo al cargar el bundle o al montar el SDK y todavía no hay ningún widget montado. El aviso usa el idioma del estudio. En Android ofrece abrir la página en Chrome. En iPhone y iPad indica cómo abrirla en Safari.
 
 Al cerrar el aviso, se elimina de la página y se guarda la cookie propia `buq_aviso_navegador` durante 24 horas. El SDK también recuerda el cierre en la página actual y en el almacenamiento de sesión cuando está disponible. La barra se ubica encima de `.aw-tabs`, `[data-buq-dock]` y la navegación fija inferior. Usa `data-gafa-bottom-dock` para identificar otras barras fijas.
 

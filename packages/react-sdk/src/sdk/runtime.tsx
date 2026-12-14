@@ -269,6 +269,11 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
   const mounts = new Set<MountedWidget>();
   const mountsByElement = new WeakMap<Element, MountedWidget>();
   const conciergeHosts = new Set<HTMLElement>();
+  let calendarReservations = 0;
+  function registerCalendarReservation() {
+    calendarReservations++;
+    return () => { calendarReservations--; };
+  }
   let checkedBrowserBanner = false;
   let unmountBrowserBanner: (() => void) | undefined;
   prefetchCheckoutCatalog(queryClient, client);
@@ -379,7 +384,7 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
 
   const sdk: GafaSdk = {
     isCheckoutOpen() {
-      return Boolean(activeCheckout || activeReservation);
+      return Boolean(activeCheckout || activeReservation || calendarReservations);
     },
     setBrowserBannerDisabled(disabled) {
       if (Boolean(config.disableOpenInBrowserBanner) === disabled) return;
@@ -408,6 +413,7 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
           captcha={captcha}
           crossSell={props.crossSell ?? config.crossSell}
           {...props}
+          registerReservation={registerCalendarReservation}
           language={props.language ?? config.language}
           showWeekMeetingNotes={
             props.showWeekMeetingNotes ??

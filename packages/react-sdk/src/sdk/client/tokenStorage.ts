@@ -9,6 +9,7 @@ const ENCRYPTION_KEY = "z9kFLKUk@5SF8FD*J*Lz";
 let activeStorageKey = STORAGE_KEY;
 let syncLegacy = true;
 const memory = new Map<string, string>();
+const memoryOnly = new Set<string>();
 
 function hostOf(apiBaseUrl: string): string | null {
   try {
@@ -43,6 +44,7 @@ export function configureTokenStorage(apiBaseUrl?: string): void {
 export function readStoredToken(): string | null {
   if (typeof window === "undefined") return null;
   const key = activeStorageKey;
+  if (memoryOnly.has(key)) return memory.get(key) ?? null;
   let encrypted: string | null;
   try {
     const storage = window.localStorage;
@@ -65,12 +67,16 @@ export function readStoredToken(): string | null {
 
 export function writeStoredToken(token: string): void {
   if (typeof window === "undefined") return;
-  memory.set(activeStorageKey, token);
+  const key = activeStorageKey;
+  memory.set(key, token);
+  memoryOnly.add(key);
   try {
     const encrypted = CryptoJS.AES.encrypt(token, ENCRYPTION_KEY).toString();
-    window.localStorage?.setItem(activeStorageKey, encrypted);
+    const storage = window.localStorage;
+    storage?.setItem(key, encrypted);
+    if (storage?.getItem(key) === encrypted) memoryOnly.delete(key);
   } catch {
-    // Keep the session in this page while storage is unavailable.
+    // Keep using the new token in this page until a write persists.
   }
   if (syncLegacy) syncLegacySdkToken(token);
   notifyAuthChanged();
