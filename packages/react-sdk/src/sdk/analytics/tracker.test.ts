@@ -141,7 +141,7 @@ describe("sdk tracker", () => {
     for (let i = 0; i < 7; i++) tracker.track({ event: "reservation.confirmed" });
     const wrapped = instrumentClient(client, tracker);
     const pending = wrapped.getProfile();
-    wrapped.logout();
+    await wrapped.logout();
     resolveProfile(profile);
     await pending;
 

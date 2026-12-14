@@ -242,7 +242,7 @@ function createMockPreviewClient(input: {
       input.signedIn.current = true;
       return { access_token: "preview" };
     },
-    logout: () => {
+    logout: async () => {
       input.signedIn.current = false;
     },
     register: async () => {

@@ -64,7 +64,7 @@ function mockClient(reservations: UserReservation[]): GafaClient {
       favoriteStaff: [],
       favoriteSchedules: [],
     }),
-    logout: () => undefined,
+    logout: async () => undefined,
   } as GafaClient;
 }
 

@@ -46,7 +46,7 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-it.each([false, true])("preserves an in-flight checkout across re-boot (deep link: %s)", async (withDeepLink) => {
+it("preserves an in-flight purchase and ignores the deep link on re-boot", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("Network disabled in checkout test"); }));
   const popup = vi.spyOn(window, "open").mockReturnValue({ closed: false } as Window);
   const mock = createMockGafaClient();
@@ -75,7 +75,6 @@ it.each([false, true])("preserves an in-flight checkout across re-boot (deep lin
   const calendar = document.body.appendChild(document.createElement("div"));
   const config = parseGafaSdkConfig({ companyId: 1, analyticsEnabled: false, language: "es" });
   const runtime = { client };
-  const completed = vi.fn();
   const sdk = await act(async () => {
     const instance = bootGafaSdk({ ...config, disableOpenInBrowserBanner: false }, document, host, runtime);
     writeStoredToken("signed-in-test");
@@ -93,7 +92,6 @@ it.each([false, true])("preserves an in-flight checkout across re-boot (deep lin
       brandSlug: "demo-studio",
       locationSlug: "roma-norte",
       skipCatalog: true,
-      onCompleted: completed,
     });
     return instance;
   });
@@ -113,7 +111,7 @@ it.each([false, true])("preserves an in-flight checkout across re-boot (deep lin
   const openings = vi.fn();
   const cartBeforeReboot = useCartStore.getState().lines;
   sdk.on("buq:checkout:opening", openings);
-  if (withDeepLink) window.history.replaceState(null, "", "/?paquete=1");
+  window.history.replaceState(null, "", "/?paquete=1");
   const rebooted = await act(async () =>
     bootGafaSdk({ ...config, disableOpenInBrowserBanner: true }, document, host, runtime),
   );
@@ -128,15 +126,9 @@ it.each([false, true])("preserves an in-flight checkout across re-boot (deep lin
   expect(useCartStore.getState().lines).toBe(cartBeforeReboot);
 
   await act(async () => releaseFirstStatus({ code: 0 }));
-  await waitFor(() => expect(completed).toHaveBeenCalledWith(expect.objectContaining({ purchaseId: 88 })), {
-    timeout: 5_000,
-  });
-  if (withDeepLink) {
-    await waitFor(() => expect(openings).toHaveBeenCalledOnce());
-    expect(window.location.search).toBe("");
-  } else {
-    await screen.findByText(/gracias por tu compra/i, {}, { timeout: 5_000 });
-  }
+  await screen.findByText(/gracias por tu compra/i, {}, { timeout: 5_000 });
+  expect(openings).not.toHaveBeenCalled();
+  expect(window.location.search).toBe("?paquete=1");
   expect(poll).toHaveBeenCalledTimes(2);
   expect(poll.mock.calls[0]).toEqual(poll.mock.calls[1]);
   expect(poll).toHaveBeenLastCalledWith(expect.objectContaining({ pendingPurchaseId: 88, checkoutToken: "checkout-test" }));

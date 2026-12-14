@@ -4,6 +4,7 @@ import { bootGafaSdk, bootGafaSdkFromDom, startEmbedWhenReady, type EmbedHostWin
 import { parseGafaSdkConfig } from "./config";
 import { clearPasswordResetLink } from "./auth/passwordResetLink";
 import { useCartStore } from "./cart/cartStore";
+import { captureCheckoutDeepLink } from "./cart/checkoutDeepLink";
 
 const OPTIONS_JSON = JSON.stringify({
   GAFA_FIT_URL: "https://example.gafa.fit",
@@ -84,15 +85,16 @@ describe("embed drop-in", () => {
     }
   });
 
-  it("removes HTTP and analytics listeners when the company changes", () => {
+  it("removes local auth and analytics listeners when the company changes", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: [] })));
     const added = vi.spyOn(window, "addEventListener");
     const removed = vi.spyOn(window, "removeEventListener");
     const first = bootGafaSdk(parseGafaSdkConfig({ companyId: 1, analyticsEnabled: true }));
     try {
       const subscriptions = added.mock.calls.filter(([type]) =>
-        ["storage", "pagehide", "visibilitychange"].includes(type));
-      expect(subscriptions.map(([type]) => type)).toEqual(expect.arrayContaining(["storage", "pagehide", "visibilitychange"]));
+        ["gafa-sdk:auth-changed", "pagehide", "visibilitychange"].includes(type));
+      expect(subscriptions.map(([type]) => type)).toEqual(expect.arrayContaining(["gafa-sdk:auth-changed", "pagehide", "visibilitychange"]));
+      expect(added.mock.calls.some(([type]) => type === "storage")).toBe(false);
       const next = bootGafaSdk(parseGafaSdkConfig({ companyId: 2, analyticsEnabled: true }));
       expect(next).not.toBe(first);
       for (const [type, listener] of subscriptions) {
@@ -103,6 +105,18 @@ describe("embed drop-in", () => {
       added.mockRestore();
       removed.mockRestore();
       vi.unstubAllGlobals();
+    }
+  });
+
+  it("reports an embed mount failure to the loader", () => {
+    const listener = vi.fn();
+    window.addEventListener("gafa-sdk:mount-error", listener, { once: true });
+    const config = parseGafaSdkConfig({ companyId: 80 });
+    try {
+      expect(() => bootGafaSdk({ ...config, companyId: NaN })).toThrow();
+      expect(listener).toHaveBeenCalledOnce();
+    } finally {
+      window.removeEventListener("gafa-sdk:mount-error", listener);
     }
   });
 
@@ -503,6 +517,28 @@ describe("embed: link directo al checkout", () => {
     sdk.on("buq:checkout:opening", () => events.push("opening"));
     bootGafaSdkFromDom(document, window, { useMockClient: true });
     expect(events).toEqual([]);
+  });
+
+  it("ignora el enlace mientras el checkout está abierto y conserva el parámetro", async () => {
+    mountHost();
+    const sdk = bootGafaSdkFromDom(document, window, { useMockClient: true });
+    const { close } = sdk.openCheckout();
+    await waitFor(() => expect(document.querySelector(".gafa-checkout-overlay")).toBeTruthy());
+    const overlay = document.querySelector(".gafa-checkout-overlay");
+    const opens = vi.fn();
+    sdk.on("buq:checkout:opening", opens);
+    window.history.replaceState(null, "", "/?paquete=1");
+    captureCheckoutDeepLink();
+
+    expect(bootGafaSdkFromDom(document, window, { useMockClient: true })).toBe(sdk);
+    expect(document.querySelector(".gafa-checkout-overlay")).toBe(overlay);
+    expect(window.location.search).toBe("?paquete=1");
+    await act(async () => { close(); });
+    expect(opens).not.toHaveBeenCalled();
+    expect(window.location.search).toBe("?paquete=1");
+    window.history.replaceState(null, "", "/");
+    bootGafaSdkFromDom(document, window, { useMockClient: true });
+    expect(opens).not.toHaveBeenCalled();
   });
 
   it("sin param (o con un id inválido) no abre nada ni toca el carrito", () => {

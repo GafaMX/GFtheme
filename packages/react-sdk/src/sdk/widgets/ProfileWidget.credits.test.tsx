@@ -57,7 +57,7 @@ function mockClient(credits: UserCredit[] = gabrielCredits): GafaClient {
       favoriteStaff: [],
       favoriteSchedules: [],
     }),
-    logout: () => undefined,
+    logout: async () => undefined,
   } as GafaClient;
 }
 
