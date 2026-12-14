@@ -60,3 +60,51 @@ it.each(["SecurityError", "discarded"])("uses the new login if setItem fails: %s
   localStorage.removeItem(key);
   expect(readStoredToken()).toBeNull();
 });
+
+it.each(["logout", "401"])("keeps this page signed out after %s when storage discards both mutations", async (action) => {
+  writeStoredToken("old");
+  const persisted = localStorage.getItem(key);
+  vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => undefined);
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => undefined);
+  const http = client();
+  if (action === "logout") {
+    await http.logout();
+  } else {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 401 })));
+    expect(await http.getProfile()).toBeNull();
+  }
+
+  expect(localStorage.getItem(key)).toBe(persisted);
+  expect(readStoredToken()).toBeNull();
+  const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ data: [] }));
+  vi.stubGlobal("fetch", fetchMock);
+  await http.listBrands();
+  expect(new Headers(fetchMock.mock.lastCall?.[1].headers).has("Authorization")).toBe(false);
+
+  vi.restoreAllMocks();
+  writeStoredToken("new");
+  expect(readStoredToken()).toBe("new");
+});
+
+it("picks up a different token written by another tab after a quota-limited logout", async () => {
+  writeStoredToken("old");
+  const remove = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => undefined);
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Quota exceeded", "QuotaExceededError");
+  });
+
+  await client().logout();
+  expect(readStoredToken()).toBeNull();
+  remove.mockRestore();
+  write.mockRestore();
+
+  // The second module shares localStorage, with its own in-memory state.
+  vi.resetModules();
+  const otherTab = await import("./tokenStorage");
+  otherTab.writeStoredToken("old");
+  expect(readStoredToken()).toBeNull();
+  otherTab.writeStoredToken("new");
+  expect(readStoredToken()).toBe("new");
+  localStorage.removeItem(key);
+  expect(readStoredToken()).toBeNull();
+});
