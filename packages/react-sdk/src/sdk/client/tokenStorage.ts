@@ -10,6 +10,7 @@ let activeStorageKey = STORAGE_KEY;
 let syncLegacy = true;
 const memory = new Map<string, string>();
 const memoryOnly = new Set<string>();
+const failedLogoutTokens = new Map<string, string>();
 
 function hostOf(apiBaseUrl: string): string | null {
   try {
@@ -44,7 +45,8 @@ export function configureTokenStorage(apiBaseUrl?: string): void {
 export function readStoredToken(): string | null {
   if (typeof window === "undefined") return null;
   const key = activeStorageKey;
-  if (memoryOnly.has(key)) return memory.get(key) ?? null;
+  const closedToken = failedLogoutTokens.get(key);
+  if (memoryOnly.has(key) && (memory.has(key) || !closedToken)) return memory.get(key) ?? null;
   let encrypted: string | null;
   try {
     const storage = window.localStorage;
@@ -55,11 +57,20 @@ export function readStoredToken(): string | null {
   }
 
   memory.delete(key);
+  const token = decryptStoredToken(encrypted);
+  if (!token || token === closedToken) return null;
+  if (closedToken) {
+    failedLogoutTokens.delete(key);
+    memoryOnly.delete(key);
+  }
+  memory.set(key, token);
+  return token;
+}
+
+function decryptStoredToken(encrypted: string | null): string | null {
   if (!encrypted || encrypted === "gafa-sdk:removed:v1") return null;
   try {
-    const token = CryptoJS.AES.decrypt(encrypted, ENCRYPTION_KEY).toString(CryptoJS.enc.Utf8);
-    if (token) memory.set(key, token);
-    return token || null;
+    return CryptoJS.AES.decrypt(encrypted, ENCRYPTION_KEY).toString(CryptoJS.enc.Utf8) || null;
   } catch {
     return null;
   }
@@ -74,7 +85,10 @@ export function writeStoredToken(token: string): void {
     const encrypted = CryptoJS.AES.encrypt(token, ENCRYPTION_KEY).toString();
     const storage = window.localStorage;
     storage?.setItem(key, encrypted);
-    if (storage?.getItem(key) === encrypted) memoryOnly.delete(key);
+    if (storage?.getItem(key) === encrypted) {
+      memoryOnly.delete(key);
+      failedLogoutTokens.delete(key);
+    }
   } catch {
     // Keep using the new token in this page until a write persists.
   }
@@ -84,18 +98,31 @@ export function writeStoredToken(token: string): void {
 
 export function clearStoredToken(): void {
   if (typeof window === "undefined") return;
-  memory.delete(activeStorageKey);
+  const key = activeStorageKey;
+  memory.delete(key);
   if (syncLegacy) syncLegacySdkToken(null);
   try {
     const storage = window.localStorage;
     if (storage) {
       try {
-        storage.removeItem(activeStorageKey);
+        storage.removeItem(key);
       } catch {
         // The WebView may still allow overwriting the key.
       }
-      const remaining = storage.getItem(activeStorageKey) ?? storage.getItem(activeStorageKey);
-      if (remaining) storage.setItem(activeStorageKey, "");
+      const remaining = storage.getItem(key) ?? storage.getItem(key);
+      if (remaining) {
+        try {
+          storage.setItem(key, "");
+        } catch {
+          // A quota error can leave the previous token readable.
+        }
+        const closedToken = decryptStoredToken(remaining);
+        const persisted = storage.getItem(key) ?? storage.getItem(key);
+        if (closedToken && decryptStoredToken(persisted) === closedToken) {
+          failedLogoutTokens.set(key, closedToken);
+          memoryOnly.add(key);
+        }
+      }
     }
   } catch {
     // The session can only be cleared in memory while storage is unavailable.
