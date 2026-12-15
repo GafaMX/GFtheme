@@ -190,6 +190,29 @@ export type UserMembership = {
    * Solo con `true` el perfil ofrece «Cambiar tarjeta».
    */
   autoRenews?: boolean;
+  /**
+   * gafa.fit `next_payment`: el siguiente cobro de la suscripción. Solo si viene completo
+   * (fecha + monto + moneda) el perfil muestra «Próximo cobro». No se deduce de `expiresAt`
+   * ni del precio del catálogo.
+   */
+  nextPayment?: MembershipNextPayment;
+  /** gafa.fit `card`: la tarjeta con la que se cobra la suscripción. Sin `last4` no se muestra. */
+  card?: MembershipCardInfo;
+};
+
+export type MembershipNextPayment = {
+  /** `YYYY-MM-DD` (o fecha-hora ISO) del siguiente cobro. */
+  date: string;
+  /** Monto en unidades de la moneda (1299 = 1,299.00), no en centavos. */
+  amount: number;
+  /** Código ISO 4217, p. ej. `MXN`. */
+  currency: string;
+};
+
+export type MembershipCardInfo = {
+  brand?: string;
+  /** Últimos 4 dígitos. */
+  last4: string;
 };
 
 /**

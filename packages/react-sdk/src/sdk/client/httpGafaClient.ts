@@ -32,6 +32,8 @@ import type {
   SubmitClassRatingPayload,
   UserCredit,
   UserMembership,
+  MembershipCardInfo,
+  MembershipNextPayment,
   UserProfile,
   UserPurchase,
   UserReservation,
@@ -174,6 +176,8 @@ type RawUserMembership = {
   memberships_id?: number;
   membership?: { id?: number; name?: string };
   auto_renews?: boolean | number | string | null;
+  next_payment?: { date?: unknown; amount?: unknown; currency?: unknown } | null;
+  card?: { brand?: unknown; last4?: unknown } | null;
 };
 
 type RawCardChangeForm = {
@@ -394,6 +398,35 @@ function buildPurchaseFormBody(payload: InitialPurchasePayload): Record<string, 
 /** gafa.fit manda booleanos como true/1/"1"; cualquier otra cosa es "no". */
 function readAutoRenews(value: unknown): boolean {
   return value === true || value === 1 || value === "1" || value === "true";
+}
+
+/**
+ * `next_payment` de gafa.fit: `{ date, amount, currency }`. Solo vale completo; si falta algo
+ * (o el monto no es numérico) es undefined y el perfil no muestra «Próximo cobro».
+ */
+export function readNextPayment(raw: RawUserMembership["next_payment"]): MembershipNextPayment | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const date = typeof raw.date === "string" ? raw.date.trim() : "";
+  const currency = typeof raw.currency === "string" ? raw.currency.trim().toUpperCase() : "";
+  const amount =
+    typeof raw.amount === "number"
+      ? raw.amount
+      : typeof raw.amount === "string" && raw.amount.trim() !== ""
+        ? Number(raw.amount)
+        : Number.NaN;
+  if (!date || !/^[A-Z]{3}$/.test(currency) || !Number.isFinite(amount) || amount < 0) return undefined;
+  return { date, amount, currency };
+}
+
+/** `card` de gafa.fit: `{ brand, last4 }`. Sin 4 dígitos no hay tarjeta que mostrar. */
+export function readMembershipCard(raw: RawUserMembership["card"]): MembershipCardInfo | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const last4 = (typeof raw.last4 === "string" || typeof raw.last4 === "number" ? String(raw.last4) : "")
+    .replace(/\D/g, "")
+    .slice(-4);
+  if (last4.length !== 4) return undefined;
+  const brand = typeof raw.brand === "string" && raw.brand.trim() ? raw.brand.trim() : undefined;
+  return { brand, last4 };
 }
 
 /** Laravel a veces envuelve en `{ data: ... }`. */
@@ -1467,6 +1500,8 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
             expiresAt: raw.expiration_date,
             brandSlug,
             autoRenews: readAutoRenews(raw.auto_renews),
+            nextPayment: readNextPayment(raw.next_payment),
+            card: readMembershipCard(raw.card),
           })),
         );
         const meta = laravelPageMeta(response);

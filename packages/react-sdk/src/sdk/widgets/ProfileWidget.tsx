@@ -19,7 +19,8 @@ import { RemoteImage } from "../images/ImagesProvider";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CardChangeDialog, CardIcon, type CardChangeClient } from "./CardChangeDialog";
 import { cardChangeCopy } from "./cardChangeCopy";
-import { parseSdkLang } from "./bookedMeeting";
+import { membershipBillingCopy, membershipBillingView } from "./membershipBilling";
+import { parseSdkLang, type SdkLang } from "./bookedMeeting";
 import { CustomFieldInput } from "./CustomFieldInput";
 import { DateField } from "./DateField";
 import { defaultExploreClasses, defaultExplorePackages } from "../account/exploreDefaults";
@@ -525,6 +526,7 @@ export function ProfileWidget({
               error={creditsQuery.isError || membershipsQuery.isError}
               onExplorePackages={goToPackages}
               cardChangeLabel={cardChangeCopy[parseSdkLang(language)].button}
+              lang={parseSdkLang(language)}
               onChangeCard={cardChangeClient ? setCardChangeFor : undefined}
             />
           ) : null}
@@ -1342,6 +1344,7 @@ function BalancePanel({
   error,
   onExplorePackages,
   cardChangeLabel,
+  lang,
   onChangeCard,
 }: {
   credits: UserCredit[];
@@ -1351,6 +1354,7 @@ function BalancePanel({
   error: boolean;
   onExplorePackages(): void;
   cardChangeLabel: string;
+  lang: SdkLang;
   /** Solo si el cliente sabe cambiar la tarjeta (gafa.fit con el endpoint). */
   onChangeCard?(membership: UserMembership & { brandSlug: string }): void;
 }) {
@@ -1407,6 +1411,8 @@ function BalancePanel({
         // Solo membresías con cobro automático; disponible siempre, no solo tras un pago rechazado.
         const brand = membership.brandSlug;
         const canChangeCard = Boolean(onChangeCard && brand && membership.autoRenews === true);
+        const billing = membershipBillingView(membership.nextPayment, membership.card, lang);
+        const billingCopy = membershipBillingCopy[lang];
         return (
           <article
             className="gafa-acct-row"
@@ -1421,6 +1427,27 @@ function BalancePanel({
               <p>{expirationLabel(membership.expiresAt)}</p>
             </div>
             <span className="gafa-meeting-chip">Membresía</span>
+            {billing ? (
+              <dl className="gafa-acct-row__billing" data-membership-billing>
+                {billing.nextCharge ? (
+                  <div>
+                    <dt>{billingCopy.nextCharge}</dt>
+                    <dd>
+                      <span>{billing.nextCharge.date}</span>
+                      <strong>{billing.nextCharge.amount}</strong>
+                    </dd>
+                  </div>
+                ) : null}
+                {billing.card ? (
+                  <div>
+                    <dt>{billingCopy.card}</dt>
+                    <dd>
+                      <span>{billing.card}</span>
+                    </dd>
+                  </div>
+                ) : null}
+              </dl>
+            ) : null}
             {canChangeCard && brand ? (
               <div className="gafa-acct-row__actions">
                 <button
