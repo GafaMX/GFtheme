@@ -183,6 +183,31 @@ export type UserMembership = {
   membershipId?: number;
   startedAt?: string;
   expiresAt?: string;
+  /** Marca de la membresía; el cambio de tarjeta va por marca. */
+  brandSlug?: string;
+  /**
+   * gafa.fit `auto_renews`: la membresía se cobra sola en cada periodo.
+   * Solo con `true` el perfil ofrece «Cambiar tarjeta».
+   */
+  autoRenews?: boolean;
+};
+
+/**
+ * Formulario de cambio de tarjeta de una membresía (SetupIntent de Stripe).
+ * Guardar la tarjeta no cobra nada.
+ */
+export type MembershipCardChangeForm = {
+  publishableKey: string;
+  /** Cuenta conectada de Stripe de la marca, si aplica. */
+  stripeAccount?: string;
+  clientSecret: string;
+  setupIntentId: string;
+};
+
+/** La tarjeta que queda para los próximos cobros de la membresía. */
+export type MembershipCardChangeResult = {
+  cardBrand?: string;
+  last4?: string;
 };
 
 export type UserReservation = {
@@ -702,6 +727,17 @@ export type GafaClient = {
   listRegistrationFields(brandSlug: string): Promise<CustomFieldGroup[]>;
   listUserCredits(brandSlug: string): Promise<UserCredit[]>;
   listUserMemberships(brandSlug: string): Promise<UserMembership[]>;
+  /**
+   * «Cambiar tarjeta» de una membresía con cobro automático, siempre del
+   * socio con sesión (token del usuario, nunca email + credenciales de marca).
+   * Contrato: `docs/v2-cambiar-tarjeta-api.md`.
+   */
+  startMembershipCardChange?(payload: { brandSlug: string; membershipId: number }): Promise<MembershipCardChangeForm>;
+  confirmMembershipCardChange?(payload: {
+    brandSlug: string;
+    membershipId: number;
+    setupIntentId: string;
+  }): Promise<MembershipCardChangeResult>;
   listUserReservations(brandSlug: string, when?: "future" | "past"): Promise<UserReservation[]>;
   /**
    * Calificación de una reserva. Vive en el Hub (`hub.buq.partners`), no en gafa.fit.

@@ -32,6 +32,8 @@ export type AccountModalProps = {
   onExplorePackages?(): void;
   initialTab?: "overview" | "classes" | "balance" | "purchases" | "profile" | "password";
   initialClassScope?: "upcoming" | "history";
+  /** es / en / fr. */
+  language?: string;
 };
 
 /**
@@ -54,6 +56,7 @@ export function AccountModal({
   onExplorePackages,
   initialTab,
   initialClassScope,
+  language,
 }: AccountModalProps) {
   const queryClient = useQueryClient();
   const sheetRef = useRef<HTMLDivElement | null>(null);
@@ -166,6 +169,7 @@ export function AccountModal({
             }}
             initialTab={initialTab}
             initialClassScope={initialClassScope}
+            language={language}
           />
         ) : (
           <div className="gafa-account-modal__auth">

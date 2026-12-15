@@ -419,6 +419,7 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
               }))
           }
           {...rest}
+          language={rest.language ?? config.language}
         />,
       );
       events.emit("buq:sdk:mounted", { widget: "profile" });
@@ -513,6 +514,7 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
               }))
           }
           {...rest}
+          language={rest.language ?? config.language}
         />,
       );
 

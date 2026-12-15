@@ -173,6 +173,18 @@ type RawUserMembership = {
   expiration_date?: string;
   memberships_id?: number;
   membership?: { id?: number; name?: string };
+  auto_renews?: boolean | number | string | null;
+};
+
+type RawCardChangeForm = {
+  publishable_key?: string;
+  stripe_account?: string | null;
+  client_secret?: string;
+  setup_intent_id?: string;
+};
+
+type RawCardChangeResult = {
+  card?: { brand?: string | null; last4?: string | null } | null;
 };
 
 type RawStaff = { id?: number; name?: string; lastname?: string; job?: string | null; apodo?: string | null };
@@ -377,6 +389,18 @@ function buildPurchaseFormBody(payload: InitialPurchasePayload): Record<string, 
     body.payment_data = payload.paymentData;
   }
   return body;
+}
+
+/** gafa.fit manda booleanos como true/1/"1"; cualquier otra cosa es "no". */
+function readAutoRenews(value: unknown): boolean {
+  return value === true || value === 1 || value === "1" || value === "true";
+}
+
+/** Laravel a veces envuelve en `{ data: ... }`. */
+function unwrapData<T>(payload: unknown): T | undefined {
+  if (!payload || typeof payload !== "object") return undefined;
+  const data = (payload as { data?: unknown }).data;
+  return (data && typeof data === "object" ? data : payload) as T;
 }
 
 function readNumericId(value: unknown): number | null {
@@ -1441,12 +1465,44 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
             membershipId: readNumericId(raw.memberships_id) ?? readNumericId(raw.membership?.id) ?? undefined,
             startedAt: raw.created_at,
             expiresAt: raw.expiration_date,
+            brandSlug,
+            autoRenews: readAutoRenews(raw.auto_renews),
           })),
         );
         const meta = laravelPageMeta(response);
         if (!meta || page >= meta.lastPage) break;
       }
       return acc;
+    },
+
+    async startMembershipCardChange({ brandSlug, membershipId }) {
+      const raw = unwrapData<RawCardChangeForm>(
+        await apiPost<unknown>(`/api/me/brand/${brandSlug}/memberships/${membershipId}/card-change`, {}),
+      );
+      const publishableKey = raw?.publishable_key?.trim();
+      const clientSecret = raw?.client_secret?.trim();
+      const setupIntentId = raw?.setup_intent_id?.trim();
+      if (!publishableKey || !clientSecret || !setupIntentId || !/^seti_/.test(setupIntentId)) {
+        throw new Error("Respuesta de cambio de tarjeta incompleta.");
+      }
+      return {
+        publishableKey,
+        stripeAccount: raw?.stripe_account?.trim() || undefined,
+        clientSecret,
+        setupIntentId,
+      };
+    },
+
+    async confirmMembershipCardChange({ brandSlug, membershipId, setupIntentId }) {
+      const raw = unwrapData<RawCardChangeResult>(
+        await apiPost<unknown>(`/api/me/brand/${brandSlug}/memberships/${membershipId}/card-change/confirm`, {
+          setup_intent_id: setupIntentId,
+        }),
+      );
+      return {
+        cardBrand: raw?.card?.brand?.trim() || undefined,
+        last4: raw?.card?.last4?.trim() || undefined,
+      };
     },
 
     async listUserReservations(brandSlug, when = "future") {
