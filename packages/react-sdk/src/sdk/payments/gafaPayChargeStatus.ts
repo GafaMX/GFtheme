@@ -15,6 +15,10 @@
  * - La consulta no usa credentials (GafaPay no manda Access-Control-Allow-Credentials).
  * - ERROR-10 (422), ERROR-12 (403), ERROR-01 (405) y ERROR-02 (404) = sin endpoint
  *   utilizable: se vuelve al camino del historial. 429 = esperar y volver a preguntar.
+ * - ERROR-13 (409) en un COBRO: GafaPay no pudo seguir con ese attempt_id y no halló orden
+ *   que recuperar. Hay que consultar chargestatus con el MISMO attempt_id y nunca reintentar
+ *   con otro (el attempt_id es la Idempotency-Key de Stripe). Mientras el intento no tenga
+ *   respuesta final queda "sin resolver" y un clic nuevo en Pagar reusa su id.
  */
 
 export const GAFAPAY_CHARGE_STATUS = {
@@ -48,6 +52,8 @@ export type ChargeAttempt = {
   sent: boolean;
   apiBase?: string;
   authorization?: string;
+  /** GafaPay respondió 409 (ERROR-13) al cobro: solo chargestatus decide. */
+  conflict?: boolean;
 };
 
 export type ChargeStatus = {
@@ -75,6 +81,8 @@ export function newAttemptId(): string {
 }
 
 let armed: ChargeAttempt | null = null;
+/** Intento con error ambiguo y sin respuesta final de GafaPay: no se acuña otro id para el mismo cobro. */
+let unresolved: ChargeAttempt | null = null;
 
 /**
  * Un clic en Pagar = un intento nuevo. Un reenvío automático del MISMO cobro
@@ -82,7 +90,9 @@ let armed: ChargeAttempt | null = null;
  * una llave repetida con otro monto, así que con otro monto el id es nuevo.
  */
 export function armChargeAttempt(input: { amount: number; resend?: ChargeAttempt | null }): ChargeAttempt {
-  const previous = input.resend;
+  // Un intento sin resolver del mismo monto se reusa: GafaPay devuelve su orden si se cobró,
+  // o ERROR-13 (consultar estado); nunca un segundo cargo.
+  const previous = input.resend ?? unresolved;
   const attempt: ChargeAttempt =
     previous && Math.abs(previous.amount - input.amount) < 0.005
       ? previous
@@ -97,6 +107,30 @@ export function disarmChargeAttempt(attempt?: ChargeAttempt | null): void {
 
 export function armedChargeAttempt(): ChargeAttempt | null {
   return armed;
+}
+
+/** Error ambiguo después de mandar el cobro: hasta tener respuesta final, Pagar reusa este id. */
+export function markChargeUnresolved(attempt: ChargeAttempt): void {
+  if (attempt.sent) unresolved = attempt;
+}
+
+/** Respuesta final (cobrado, no cobrado o compra confirmada). Sin argumento limpia cualquiera. */
+export function resolveChargeAttempt(attempt?: ChargeAttempt | null): void {
+  if (!attempt || unresolved === attempt) unresolved = null;
+}
+
+export function isChargeUnresolved(attempt?: ChargeAttempt | null): boolean {
+  return Boolean(attempt) && unresolved === attempt;
+}
+
+/**
+ * GafaPay pidió consultar el estado del intento (ERROR-13 / HTTP 409), sin importar cómo lo
+ * entregue GafaPayFront: el status que vio el envoltorio de fetch o el código en el mensaje.
+ */
+export function chargeNeedsStatusCheck(message?: string | null, attempt?: ChargeAttempt | null): boolean {
+  if (attempt?.conflict) return true;
+  const text = String(message ?? "");
+  return /\bERROR-13\b/i.test(text) || /\b(?:HTTP|status|c[oó]digo|code)\s*:?\s*409\b/i.test(text);
 }
 
 const CHARGE_URL = new RegExp(
@@ -121,22 +155,29 @@ function headerValue(headers: unknown, name: string): string | undefined {
 
 /** Devuelve el init con attempt_id agregado si la petición es un cobro y hay intento armado. */
 export function tagChargeRequest(url: string, init?: RequestInit): RequestInit | undefined {
+  return tagChargeRequestFor(url, init).init;
+}
+
+function tagChargeRequestFor(url: string, init?: RequestInit): { init: RequestInit | undefined; attempt?: ChargeAttempt } {
   const attempt = armed;
-  if (!attempt) return init;
+  if (!attempt) return { init };
   const match = CHARGE_URL.exec(url);
-  if (!match) return init;
-  if (String(init?.method ?? "GET").toUpperCase() !== "POST" || typeof init?.body !== "string") return init;
+  if (!match) return { init };
+  if (String(init?.method ?? "GET").toUpperCase() !== "POST" || typeof init?.body !== "string") return { init };
   let body: unknown;
   try {
     body = JSON.parse(init.body);
   } catch {
-    return init;
+    return { init };
   }
-  if (!body || typeof body !== "object" || Array.isArray(body)) return init;
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { init };
   attempt.sent = true;
   attempt.apiBase = match[1];
   attempt.authorization = headerValue(init.headers, "Authorization") ?? attempt.authorization;
-  return { ...init, body: JSON.stringify({ ...(body as Record<string, unknown>), [GAFAPAY_CHARGE_STATUS.attemptField]: attempt.id }) };
+  return {
+    init: { ...init, body: JSON.stringify({ ...(body as Record<string, unknown>), [GAFAPAY_CHARGE_STATUS.attemptField]: attempt.id }) },
+    attempt,
+  };
 }
 
 let installed = false;
@@ -147,18 +188,28 @@ export function installChargeAttemptFetch(): void {
   installed = true;
   const original = window.fetch.bind(window);
   window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    let tagged: ReturnType<typeof tagChargeRequestFor>;
     try {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      return original(input, tagChargeRequest(url, init));
+      tagged = tagChargeRequestFor(url, init);
     } catch {
       return original(input, init);
     }
+    const request = original(input, tagged.init);
+    const attempt = tagged.attempt;
+    if (!attempt) return request;
+    // ERROR-13 llega como 409; GafaPayFront solo pasa el texto, así que el status se anota aquí.
+    return request.then((response) => {
+      if (response?.status === 409) attempt.conflict = true;
+      return response;
+    });
   }) as typeof window.fetch;
 }
 
 /** Solo tests. */
 export function resetChargeAttemptState(): void {
   armed = null;
+  unresolved = null;
   installed = false;
 }
 

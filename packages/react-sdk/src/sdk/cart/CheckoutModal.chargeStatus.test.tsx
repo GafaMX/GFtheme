@@ -155,6 +155,9 @@ describe("CheckoutModal: GafaPay dice si el intento se cobró (attempt_id + stri
   let statusAuth: (string | undefined)[];
   let statusCredentials: (RequestCredentials | undefined)[];
   let statusReplies: StatusReply[];
+  /** Respuestas del POST de cobro; vacío = se corta la conexión. */
+  let chargeReplies: { status: number; body: unknown }[];
+  let events: string[];
 
   beforeEach(() => {
     GATEWAY_ERROR_POLL.intervalMs = 5;
@@ -164,16 +167,22 @@ describe("CheckoutModal: GafaPay dice si el intento se cobró (attempt_id + stri
     statusAuth = [];
     statusCredentials = [];
     statusReplies = [];
+    chargeReplies = [];
+    events = [];
     lastProps = undefined;
     useCartStore.setState({ lines: [cartLine], reservation: null });
     window.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === CHARGE_URL) {
         chargeBodies.push(JSON.parse(String(init?.body)));
-        throw new TypeError("Failed to fetch");
+        events.push("charge");
+        const reply = chargeReplies.shift();
+        if (!reply) throw new TypeError("Failed to fetch");
+        return new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "Content-Type": "application/json" } });
       }
       if (url.startsWith(API + "/api/stripe.chargestatus?")) {
         statusUrls.push(url);
+        events.push("status");
         statusAuth.push((init?.headers as Record<string, string> | undefined)?.Authorization);
         statusCredentials.push(init?.credentials);
         const reply = statusReplies.length > 1 ? statusReplies.shift()! : statusReplies[0];
@@ -459,5 +468,117 @@ describe("CheckoutModal: GafaPay dice si el intento se cobró (attempt_id + stri
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toMatch(/No se hizo ningún cargo a tu tarjeta\.$/);
     expect(statusUrls).toHaveLength(2);
+  });
+
+  describe("ERROR-13 (409): GafaPay pide consultar chargestatus con el mismo attempt_id", () => {
+    const ERROR_13 = "ERROR-13: Consulta stripe.chargestatus con el mismo attempt_id (no reintentes con otro)";
+    const processing = { status: 200, body: { status: "processing", charge_id: null, order_registered: false, order_token: null } };
+    const notCharged = { status: 200, body: { status: "not_charged", charge_id: null, order_registered: false, order_token: null } };
+
+    /** Como GafaPayFront (checkStatus + catch): el 409 llega como "Ocurrió un error al completar el pago con Stripe. <error>". */
+    function frontpaySubmit() {
+      window._handleStripePayment = async () => {
+        lastProps?.onStartPayAction();
+        try {
+          const response = await window.fetch(CHARGE_URL, {
+            method: "POST",
+            headers: { Accept: "application/json", "Content-Type": "application/json", Authorization: "Bearer brand-token" },
+            body: JSON.stringify({ customerEmail: "ana@fitspin.mx", stripeToken: "tok_1", lineItems: [] }),
+          });
+          if (response.status < 200 || response.status >= 300) throw await response.json();
+          lastProps?.onGafaPaySuccessAction({ message: (await response.json()).message });
+        } catch (err) {
+          const e = err as { error?: string; message?: string };
+          lastProps?.onGafaPayErrAction({ message: "Ocurrió un error al completar el pago con Stripe. " + (e.error ?? e.message ?? "") });
+        }
+      };
+    }
+
+    async function payAndGet409(client: GafaClient, body: unknown = { error: ERROR_13, code: 409 }) {
+      chargeReplies = [{ status: 409, body }];
+      renderPay(client);
+      await waitFor(() => expect(payButton().disabled).toBe(false));
+      frontpaySubmit();
+      fireEvent.click(payButton());
+    }
+
+    function historyClient(overrides: Partial<GafaClient> = {}) {
+      const listUserPurchases = vi.fn(async () => {
+        events.push("history");
+        return [];
+      });
+      return mockClient({ listUserPurchases, ...overrides });
+    }
+
+    it("va directo a chargestatus (sin leer el historial antes), muestra «Confirmando tu pago…» y processing → charged registra con order_token", async () => {
+      CHARGE_STATUS_POLL.intervalMs = 120;
+      statusReplies = [processing, processing, { status: 200, body: { status: "charged", charge_id: "ch_13", order_registered: true, order_token: "otok_13" } }];
+      const { client, reservatePurchase } = registeringClient();
+      await payAndGet409(client);
+      await waitFor(() => {
+        const button = screen.getByRole("button", { name: "Confirmando tu pago…" }) as HTMLButtonElement;
+        expect(button.disabled).toBe(true);
+      });
+      await waitFor(() => expect(screen.getByText(/orden #99/i)).toBeTruthy(), { timeout: 3000 });
+      const afterCharge = events.slice(events.indexOf("charge") + 1);
+      expect(afterCharge[0]).toBe("status");
+      expect(statusUrls).toHaveLength(3);
+      for (const url of statusUrls) expect(new URL(url).searchParams.get("attempt_id")).toBe(chargeBodies[0].attempt_id);
+      expect(reservatePurchase).toHaveBeenCalledTimes(1);
+      expect(reservatePurchase.mock.calls[0][0]).toMatchObject({ paymentData: "otok_13" });
+      expect(chargeBodies).toHaveLength(1);
+    });
+
+    it("not_charged: «El pago no se completó. No se hizo ningún cargo a tu tarjeta.» sin el texto técnico de GafaPay; el siguiente clic usa otro attempt_id", async () => {
+      statusReplies = [processing, notCharged];
+      const client = historyClient();
+      await payAndGet409(client);
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toBe("El pago no se completó. No se hizo ningún cargo a tu tarjeta.");
+      expect(document.body.textContent ?? "").not.toMatch(/ERROR-13|chargestatus|attempt_id/);
+      expect(events.slice(events.indexOf("charge") + 1)[0]).toBe("status");
+      await waitFor(() => expect(payButton().disabled).toBe(false));
+      chargeReplies = [];
+      fireEvent.click(payButton());
+      await waitFor(() => expect(chargeBodies).toHaveLength(2));
+      expect(chargeBodies[1].attempt_id).not.toBe(chargeBodies[0].attempt_id);
+    });
+
+    it("processing hasta agotar: Pagar sigue bloqueado («Revisar compra»), nunca dice «No se hizo ningún cargo» y Revisar compra vuelve a consultar el MISMO attempt_id", async () => {
+      CHARGE_STATUS_POLL.attempts = 3;
+      statusReplies = [processing];
+      await payAndGet409(historyClient());
+      await screen.findByText("Todavía no tenemos la confirmación del cobro de tu tarjeta. Toca «Revisar compra» para consultarla de nuevo.");
+      expect(screen.queryByText(/No se hizo ningún cargo/)).toBeNull();
+      expect(document.body.textContent ?? "").not.toMatch(/ERROR-13|chargestatus/);
+      expect(screen.queryByRole("button", { name: /^pagar/i })).toBeNull();
+      expect(statusUrls).toHaveLength(3);
+      statusReplies = [notCharged];
+      fireEvent.click(screen.getByRole("button", { name: "Revisar compra" }));
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toBe("El pago no se completó. No se hizo ningún cargo a tu tarjeta.");
+      expect(statusUrls).toHaveLength(4);
+      expect(new URL(statusUrls[3]).searchParams.get("attempt_id")).toBe(chargeBodies[0].attempt_id);
+      expect(chargeBodies).toHaveLength(1);
+    });
+
+    it("sin resolver: un nuevo envío del formulario de GafaPay reusa el MISMO attempt_id (nunca acuña otro)", async () => {
+      CHARGE_STATUS_POLL.attempts = 2;
+      statusReplies = [processing];
+      await payAndGet409(historyClient());
+      await screen.findByRole("button", { name: "Revisar compra" });
+      chargeReplies = [{ status: 409, body: { error: ERROR_13, code: 409 } }];
+      await window._handleStripePayment?.();
+      expect(chargeBodies).toHaveLength(2);
+      expect(chargeBodies[1].attempt_id).toBe(chargeBodies[0].attempt_id);
+    });
+
+    it("409 aunque el mensaje no traiga el código (solo el status que vio el envoltorio de fetch): también va directo a chargestatus", async () => {
+      statusReplies = [notCharged];
+      await payAndGet409(historyClient(), { code: 409 });
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toBe("El pago no se completó. No se hizo ningún cargo a tu tarjeta.");
+      expect(events.slice(events.indexOf("charge") + 1)[0]).toBe("status");
+    });
   });
 });

@@ -1,13 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   armChargeAttempt,
+  chargeNeedsStatusCheck,
   CHARGE_STATUS_POLL,
   chargeStatusUrl,
   disarmChargeAttempt,
   fetchChargeStatus,
   GAFAPAY_CHARGE_STATUS,
+  installChargeAttemptFetch,
+  isChargeUnresolved,
+  markChargeUnresolved,
   pollChargeStatus,
   resetChargeAttemptState,
+  resolveChargeAttempt,
   tagChargeRequest,
 } from "./gafaPayChargeStatus";
 
@@ -154,5 +159,45 @@ describe("gafaPayChargeStatus", () => {
   it("acepta la respuesta envuelta en data", async () => {
     const fetcher = vi.fn(async () => json(200, { data: { status: "charged", charge_id: "ch_9", order_registered: true, order_token: "otok_9" } }));
     expect(await fetchChargeStatus(sent(), fetcher as typeof fetch)).toEqual({ status: "charged", chargeId: "ch_9", orderRegistered: true, orderToken: "otok_9" });
+  });
+
+  it("ERROR-13 / 409: el mensaje de GafaPayFront o el status del cobro piden consultar el estado", () => {
+    expect(chargeNeedsStatusCheck("Ocurrió un error al completar el pago con Stripe. ERROR-13: Consulta stripe.chargestatus con el mismo attempt_id (no reintentes con otro)")).toBe(true);
+    expect(chargeNeedsStatusCheck("Request failed with status 409")).toBe(true);
+    expect(chargeNeedsStatusCheck("Ocurrió un error al completar el pago con Stripe. ", { id: "a", amount: 1, sent: true, conflict: true })).toBe(true);
+    expect(chargeNeedsStatusCheck("Ocurrió un error al completar el pago con Stripe. ERROR-07: SQLSTATE")).toBe(false);
+    expect(chargeNeedsStatusCheck("ERROR-130 algo")).toBe(false);
+    expect(chargeNeedsStatusCheck(undefined)).toBe(false);
+  });
+
+  it("el envoltorio de fetch anota el 409 del cobro en el intento (y no en otras rutas)", async () => {
+    const original = window.fetch;
+    window.fetch = vi.fn(async (input: RequestInfo | URL) =>
+      json(String(input).includes("processpayment") || String(input).includes("other") ? 409 : 200, { error: "ERROR-13: x", code: 409 })) as typeof fetch;
+    try {
+      installChargeAttemptFetch();
+      const attempt = armChargeAttempt({ amount: 100 });
+      await window.fetch(API + "/api/other", post({ a: 1 }));
+      expect(attempt.conflict).toBeUndefined();
+      const response = await window.fetch(API + "/api/stripe.processpayment", post({ stripeToken: "tok" }));
+      expect(response.status).toBe(409);
+      expect(attempt.conflict).toBe(true);
+    } finally {
+      window.fetch = original;
+    }
+  });
+
+  it("intento sin resolver: un clic nuevo con el mismo monto reusa su id hasta la respuesta final", () => {
+    const first = armChargeAttempt({ amount: 1000 });
+    markChargeUnresolved(first);
+    expect(isChargeUnresolved(first)).toBe(false);
+    first.sent = true;
+    markChargeUnresolved(first);
+    expect(isChargeUnresolved(first)).toBe(true);
+    disarmChargeAttempt(first);
+    expect(armChargeAttempt({ amount: 1000 }).id).toBe(first.id);
+    expect(armChargeAttempt({ amount: 900 }).id).not.toBe(first.id);
+    resolveChargeAttempt(first);
+    expect(armChargeAttempt({ amount: 1000 }).id).not.toBe(first.id);
   });
 });
