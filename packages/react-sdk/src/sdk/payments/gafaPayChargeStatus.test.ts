@@ -51,19 +51,35 @@ describe("gafaPayChargeStatus", () => {
   const fast = { intervalMs: 1, attempts: 4 };
 
   it("charged / not_charged", async () => {
-    const charged = vi.fn(async () => json(200, { status: "charged", charge_id: "ch_1", order_registered: true }));
+    const charged = vi.fn(async () => json(200, { status: "charged", charge_id: "ch_1", order_registered: true, order_token: "otok_1" }));
     expect(await pollChargeStatus(sent(), { fetcher: charged as typeof fetch, poll: fast }))
-      .toEqual({ kind: "charged", chargeId: "ch_1", orderRegistered: true });
+      .toEqual({ kind: "charged", chargeId: "ch_1", orderRegistered: true, orderToken: "otok_1" });
     const notCharged = vi.fn(async () => json(200, { status: "not_charged", charge_id: null, order_registered: false }));
     expect(await pollChargeStatus(sent(), { fetcher: notCharged as typeof fetch, poll: fast })).toEqual({ kind: "not_charged" });
     expect(charged.mock.calls[0][1]).toMatchObject({ method: "GET", headers: { Authorization: "Bearer t" }, credentials: "omit" });
   });
 
+  it("charged sin order_token: vuelve a preguntar dentro del mismo tiempo y usa el token cuando llega", async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(json(200, { status: "charged", charge_id: "ch_5", order_registered: false, order_token: null }))
+      .mockResolvedValueOnce(json(200, { status: "charged", charge_id: "ch_5", order_registered: true, order_token: "otok_5" }));
+    expect(await pollChargeStatus(sent(), { fetcher, poll: fast }))
+      .toEqual({ kind: "charged", chargeId: "ch_5", orderRegistered: true, orderToken: "otok_5" });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("charged sin order_token en todas las consultas: charged con orderToken null (sin pasar del límite)", async () => {
+    const fetcher = vi.fn(async () => json(200, { status: "charged", charge_id: "ch_6", order_registered: false, order_token: null }));
+    expect(await pollChargeStatus(sent(), { fetcher: fetcher as typeof fetch, poll: fast }))
+      .toEqual({ kind: "charged", chargeId: "ch_6", orderRegistered: false, orderToken: null });
+    expect(fetcher).toHaveBeenCalledTimes(fast.attempts);
+  });
+
   it("processing → charged", async () => {
     const fetcher = vi.fn()
       .mockResolvedValueOnce(json(200, { status: "processing", charge_id: null, order_registered: false }))
-      .mockResolvedValueOnce(json(200, { status: "charged", charge_id: "ch_2", order_registered: false }));
-    expect(await pollChargeStatus(sent(), { fetcher, poll: fast })).toEqual({ kind: "charged", chargeId: "ch_2", orderRegistered: false });
+      .mockResolvedValueOnce(json(200, { status: "charged", charge_id: "ch_2", order_registered: true, order_token: "otok_2" }));
+    expect(await pollChargeStatus(sent(), { fetcher, poll: fast })).toEqual({ kind: "charged", chargeId: "ch_2", orderRegistered: true, orderToken: "otok_2" });
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
@@ -132,11 +148,11 @@ describe("gafaPayChargeStatus", () => {
 
   it("respuesta en la raíz (contrato final)", async () => {
     const fetcher = vi.fn(async () => json(200, { status: "not_charged", charge_id: null, order_registered: false }));
-    expect(await fetchChargeStatus(sent(), fetcher as typeof fetch)).toEqual({ status: "not_charged", chargeId: null, orderRegistered: false });
+    expect(await fetchChargeStatus(sent(), fetcher as typeof fetch)).toEqual({ status: "not_charged", chargeId: null, orderRegistered: false, orderToken: null });
   });
 
   it("acepta la respuesta envuelta en data", async () => {
-    const fetcher = vi.fn(async () => json(200, { data: { status: "charged", charge_id: "ch_9", order_registered: true } }));
-    expect(await fetchChargeStatus(sent(), fetcher as typeof fetch)).toEqual({ status: "charged", chargeId: "ch_9", orderRegistered: true });
+    const fetcher = vi.fn(async () => json(200, { data: { status: "charged", charge_id: "ch_9", order_registered: true, order_token: "otok_9" } }));
+    expect(await fetchChargeStatus(sent(), fetcher as typeof fetch)).toEqual({ status: "charged", chargeId: "ch_9", orderRegistered: true, orderToken: "otok_9" });
   });
 });

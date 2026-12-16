@@ -54,10 +54,13 @@ export type ChargeStatus = {
   status: "charged" | "not_charged" | "processing";
   chargeId: string | null;
   orderRegistered: boolean;
+  /** $order->generateToken(): el mismo valor que el message del éxito de GafaPay (payment_data de /reservate). */
+  orderToken: string | null;
 };
 
 export type ChargeStatusOutcome =
-  | { kind: "charged"; chargeId: string | null; orderRegistered: boolean }
+  /** orderToken null = cobrado pero GafaPay no dio el token dentro del tiempo de consulta. */
+  | { kind: "charged"; chargeId: string | null; orderRegistered: boolean; orderToken: string | null }
   | { kind: "not_charged" }
   /** Sin endpoint (404/405/501), sin datos para preguntar o sin respuesta final: se usa el camino del historial. */
   | { kind: "unknown"; reason: "unsupported" | "not-sent" | "exhausted" };
@@ -201,10 +204,15 @@ export async function fetchChargeStatus(attempt: ChargeAttempt, fetcher: typeof 
     status,
     chargeId: typeof raw?.charge_id === "string" && raw.charge_id ? raw.charge_id : null,
     orderRegistered: raw?.order_registered === true,
+    orderToken: typeof raw?.order_token === "string" && raw.order_token ? raw.order_token : null,
   };
 }
 
-/** Consulta hasta tener respuesta final ("processing" o red caída = esperar y volver a preguntar). */
+/**
+ * Consulta hasta tener respuesta final ("processing", 429 o red caída = esperar y volver a
+ * preguntar). "charged" sin order_token también se vuelve a preguntar dentro del mismo tiempo;
+ * si no llega, se devuelve "charged" con orderToken null.
+ */
 export async function pollChargeStatus(
   attempt: ChargeAttempt,
   options: { fetcher?: typeof fetch; poll?: { intervalMs: number; attempts: number } } = {},
@@ -215,6 +223,7 @@ export async function pollChargeStatus(
   const budgetMs = poll.attempts * poll.intervalMs;
   let waitedMs = 0;
   let delayMs = poll.intervalMs;
+  let chargedWithoutToken: Extract<ChargeStatusOutcome, { kind: "charged" }> | null = null;
   for (let round = 0; round < poll.attempts; round += 1) {
     if (round > 0) {
       waitedMs += delayMs;
@@ -225,15 +234,23 @@ export async function pollChargeStatus(
     try {
       const result = await fetchChargeStatus(attempt, fetcher);
       if (result.status === "charged") {
-        return { kind: "charged", chargeId: result.chargeId, orderRegistered: result.orderRegistered };
+        const outcome = {
+          kind: "charged" as const,
+          chargeId: result.chargeId,
+          orderRegistered: result.orderRegistered,
+          orderToken: result.orderToken,
+        };
+        if (outcome.orderToken) return outcome;
+        chargedWithoutToken = outcome;
+        continue;
       }
       if (result.status === "not_charged") return { kind: "not_charged" };
     } catch (error) {
-      if (error instanceof UnsupportedStatus) return { kind: "unknown", reason: "unsupported" };
+      if (error instanceof UnsupportedStatus) return chargedWithoutToken ?? { kind: "unknown", reason: "unsupported" };
       if (error instanceof RateLimited) {
         delayMs = Math.min(Math.max(poll.intervalMs * 2, error.retryAfterMs), Math.max(poll.intervalMs * 2, RATE_LIMIT_MAX_WAIT_MS));
       }
     }
   }
-  return { kind: "unknown", reason: "exhausted" };
+  return chargedWithoutToken ?? { kind: "unknown", reason: "exhausted" };
 }

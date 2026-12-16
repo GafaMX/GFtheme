@@ -54,6 +54,7 @@ import {
 import { installStripeCardTheme } from "../payments/stripeCardStyle";
 import { paymentErrorText, humanizeCheckoutError, isClearPreChargeDecline } from "../payments/checkoutErrorMessage";
 import { showToast } from "../toast/toastStore";
+import { claimReservate } from "../payments/reservateClaims";
 import {
   armChargeAttempt,
   armedChargeAttempt,
@@ -256,6 +257,8 @@ const AUTH_COPY: Record<AuthStage, { title: string; description: string }> = {
 };
 
 const PAYMENT_ALREADY_SUBMITTED = "GafaPay payment data was already submitted";
+/** Este attempt_id ya pidió /reservate (en esta vista, otro montaje o antes de recargar la pestaña). */
+const RESERVATE_ALREADY_CLAIMED = "This payment attempt was already registered";
 
 type PurchasePart = "purchase" | "membership" | "enrollment";
 // "not-found": the history was read against a valid baseline and has no new purchase.
@@ -576,13 +579,15 @@ export function CheckoutModal({
           // other than "purchase" (membership + enrollment fee) and memberships that expect a
           // subscription are not recreated by GafaPay's recovery, so they keep the notice.
           const subscriptionExpected = membershipPurchase && autoRenew;
-          if (outcome !== "registered-part" && part === "purchase" && !subscriptionExpected && status.chargeId) {
-            if (message) console.warn("[gafa-sdk] GafaPay cobró (" + status.chargeId + ") sin confirmación al checkout; se registra la compra: " + message);
+          // payment_data is GafaPay's order_token: the same value its success message carries.
+          if (outcome !== "registered-part" && part === "purchase" && !subscriptionExpected && status.orderToken) {
+            if (message) console.warn("[gafa-sdk] GafaPay cobró (" + (status.chargeId ?? "sin charge_id") + ") sin confirmación al checkout; se registra la compra: " + message);
             chargedRef.current = true;
             setChargeHold(true);
-            // completePurchase claims the attempt synchronously; sentPaymentDataRef blocks a second /reservate.
+            // completePurchase claims the attempt synchronously; claimReservate (attempt_id, also in
+            // sessionStorage) and sentPaymentDataRef block a second /reservate.
             attempt.settlementStarted = false;
-            await completePurchase(status.chargeId);
+            await completePurchase(status.orderToken);
             return true;
           }
           const reference = purchaseDiagnosticReference(attempt, part);
@@ -1540,6 +1545,12 @@ export function CheckoutModal({
         if (paymentKey && sentPaymentDataRef.current.has(paymentKey)) {
           throw new Error(PAYMENT_ALREADY_SUBMITTED);
         }
+        // At most ONE /reservate per attempt_id, whichever path asks (success callback or
+        // charged recovery), across remounts and reloads of this tab.
+        const attemptId = attempt.charge?.id;
+        if (attemptId && !claimReservate(brandSlug, attemptId, extras.attemptPart ?? "purchase")) {
+          throw new Error(RESERVATE_ALREADY_CLAIMED);
+        }
         if (paymentKey) sentPaymentDataRef.current.add(paymentKey);
         return client.reservatePurchase!({
           brandSlug,
@@ -1713,9 +1724,12 @@ export function CheckoutModal({
       onCompleted?.({ purchaseId, reservationId });
     } catch (error) {
       const charged = chargedRef.current && !(error instanceof Error && error.message === PAYMENT_ALREADY_SUBMITTED);
+      const alreadyClaimed = error instanceof Error && error.message === RESERVATE_ALREADY_CLAIMED;
       await checkPurchase(
         attempt, splitEnrollment ? "membership" : "purchase", charged, true,
-        paymentErrorText(error instanceof Error ? error.message : undefined, "No se pudo registrar la compra."),
+        alreadyClaimed
+          ? undefined
+          : paymentErrorText(error instanceof Error ? error.message : undefined, "No se pudo registrar la compra."),
       );
     } finally {
       setPaying(false);

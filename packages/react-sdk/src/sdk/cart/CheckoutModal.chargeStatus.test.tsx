@@ -5,6 +5,7 @@ import type { CheckoutConfig, GafaClient, Meeting } from "../client/types";
 import type { GafaPayIsland, GafaPayWidgetProps } from "../payments/gafaPay";
 import { CheckoutModal, GATEWAY_ERROR_POLL } from "../widgets/CheckoutModal";
 import { CHARGE_STATUS_POLL, installChargeAttemptFetch, resetChargeAttemptState } from "../payments/gafaPayChargeStatus";
+import { forgetReservateClaimsInMemory } from "../payments/reservateClaims";
 import { useCartStore, type CartLine } from "./cartStore";
 import { clearToasts } from "../toast/toastStore";
 import { resetToastHostForTests } from "../toast/ToastHost";
@@ -205,6 +206,8 @@ describe("CheckoutModal: GafaPay dice si el intento se cobró (attempt_id + stri
     delete window._handleStripePayment;
     window.fetch = originalFetch;
     resetChargeAttemptState();
+    window.sessionStorage.clear();
+    forgetReservateClaimsInMemory();
     vi.clearAllMocks();
   });
 
@@ -273,20 +276,20 @@ describe("CheckoutModal: GafaPay dice si el intento se cobró (attempt_id + stri
     return { reservatePurchase, listUserPurchases, client: mockClient({ listUserPurchases, reservatePurchase, ...overrides }) };
   }
 
-  it("charged (historial vacío): el checkout registra la compra con /reservate usando charge_id y va a gracias", async () => {
-    statusReplies = [{ status: 200, body: { status: "charged", charge_id: "ch_1", order_registered: true } }];
+  it("charged (historial vacío): el checkout registra la compra con /reservate usando order_token y va a gracias", async () => {
+    statusReplies = [{ status: 200, body: { status: "charged", charge_id: "ch_1", order_registered: true, order_token: "otok_1" } }];
     const { client, reservatePurchase } = registeringClient();
     await payAndCutConnection(client);
     await waitFor(() => expect(screen.getByText(/orden #99/i)).toBeTruthy());
     expect(statusUrls).toHaveLength(1);
     expect(reservatePurchase).toHaveBeenCalledTimes(1);
-    expect(reservatePurchase.mock.calls[0][0]).toMatchObject({ paymentData: "ch_1", brandSlug: "fitspin", locationSlug: "polanco" });
+    expect(reservatePurchase.mock.calls[0][0]).toMatchObject({ paymentData: "otok_1", brandSlug: "fitspin", locationSlug: "polanco" });
     expect(screen.queryByRole("alert")).toBeNull();
     expect(document.body.textContent ?? "").not.toMatch(/contacta al estudio/i);
   });
 
   it("charged y la compra ya está pagada en el historial: no vuelve a registrar", async () => {
-    statusReplies = [{ status: 200, body: { status: "charged", charge_id: "ch_1", order_registered: true } }];
+    statusReplies = [{ status: 200, body: { status: "charged", charge_id: "ch_1", order_registered: true, order_token: "otok_1" } }];
     const reservatePurchase = vi.fn(async () => ({ purchaseId: 5 }));
     const listUserPurchases = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValue([paidAfter()]);
     await payAndCutConnection(mockClient({ listUserPurchases, reservatePurchase }));
@@ -295,7 +298,7 @@ describe("CheckoutModal: GafaPay dice si el intento se cobró (attempt_id + stri
   });
 
   it("charged: un segundo error de GafaPay o un éxito tardío no registran dos veces", async () => {
-    statusReplies = [{ status: 200, body: { status: "charged", charge_id: "ch_1", order_registered: true } }];
+    statusReplies = [{ status: 200, body: { status: "charged", charge_id: "ch_1", order_registered: true, order_token: "otok_1" } }];
     const { client, reservatePurchase } = registeringClient();
     await payAndCutConnection(client);
     await waitFor(() => expect(statusUrls).toHaveLength(1));
@@ -306,7 +309,7 @@ describe("CheckoutModal: GafaPay dice si el intento se cobró (attempt_id + stri
   });
 
   it("charged pero /reservate falla: aviso de cargo hecho con la referencia (= attempt_id) y sin reintento de pago", async () => {
-    statusReplies = [{ status: 200, body: { status: "charged", charge_id: "ch_3", order_registered: true } }];
+    statusReplies = [{ status: 200, body: { status: "charged", charge_id: "ch_3", order_registered: true, order_token: "otok_3" } }];
     const reservatePurchase = vi.fn().mockRejectedValue(Object.assign(new Error("Validation"), { status: 422 }));
     await payAndCutConnection(mockClient({ listUserPurchases: vi.fn().mockResolvedValue([]), reservatePurchase }));
     await screen.findByText("El cargo a tu tarjeta se realizó. Contacta al estudio con la referencia para que complete el registro de tu compra.");
@@ -316,12 +319,80 @@ describe("CheckoutModal: GafaPay dice si el intento se cobró (attempt_id + stri
     expect(screen.queryByRole("button", { name: /^pagar/i })).toBeNull();
   });
 
-  it("charged sin charge_id: no hay con qué registrar, aviso de cargo hecho", async () => {
-    statusReplies = [{ status: 200, body: { status: "charged", charge_id: null, order_registered: true } }];
+  it("charged sin order_token en todas las consultas: aviso de cargo hecho y NO llama /reservate", async () => {
+    statusReplies = [{ status: 200, body: { status: "charged", charge_id: "ch_4", order_registered: false, order_token: null } }];
     const { client, reservatePurchase } = registeringClient();
     await payAndCutConnection(client);
     await screen.findByText(/El cargo a tu tarjeta se realizó/);
     expect(reservatePurchase).not.toHaveBeenCalled();
+    expect(statusUrls).toHaveLength(CHARGE_STATUS_POLL.attempts);
+  });
+
+  it("charged sin order_token y luego con token: registra con ese token", async () => {
+    statusReplies = [
+      { status: 200, body: { status: "charged", charge_id: "ch_4", order_registered: false, order_token: null } },
+      { status: 200, body: { status: "charged", charge_id: "ch_4", order_registered: true, order_token: "otok_4" } },
+    ];
+    const { client, reservatePurchase } = registeringClient();
+    await payAndCutConnection(client);
+    await waitFor(() => expect(screen.getByText(/orden #99/i)).toBeTruthy());
+    expect(reservatePurchase).toHaveBeenCalledTimes(1);
+    expect(reservatePurchase.mock.calls[0][0]).toMatchObject({ paymentData: "otok_4" });
+  });
+
+  it("éxito de GafaPay y luego un error: solo el callback de éxito registra (una vez)", async () => {
+    const { client, reservatePurchase } = registeringClient();
+    renderPay(client);
+    await waitFor(() => expect(payButton().disabled).toBe(false));
+    window._handleStripePayment = async () => {
+      lastProps?.onStartPayAction();
+      await window.fetch(CHARGE_URL, {
+        method: "POST",
+        headers: { Authorization: "Bearer brand-token" },
+        body: JSON.stringify({ stripeToken: "tok_1" }),
+      }).catch(() => undefined);
+      lastProps?.onGafaPaySuccessAction({ message: "otok_ok" });
+      lastProps?.onGafaPayErrAction({ message: "Failed to fetch" });
+    };
+    fireEvent.click(payButton());
+    await waitFor(() => expect(screen.getByText(/orden #99/i)).toBeTruthy());
+    expect(reservatePurchase).toHaveBeenCalledTimes(1);
+    expect(reservatePurchase.mock.calls[0][0]).toMatchObject({ paymentData: "otok_ok" });
+    expect(statusUrls).toHaveLength(0);
+  });
+
+  describe("attempt_id ya registrado en esta pestaña (otro montaje o antes de recargar)", () => {
+    const FIXED = "0f8f1b2c-3d4e-4a5b-8c6d-7e8f9a0b1c2d";
+    beforeEach(() => {
+      vi.spyOn(crypto, "randomUUID").mockReturnValue(FIXED);
+      window.sessionStorage.setItem("gafa-sdk:reservate-claims:fitspin", JSON.stringify([FIXED + "|purchase"]));
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("recuperación charged: no vuelve a llamar /reservate; aviso de cargo hecho", async () => {
+      statusReplies = [{ status: 200, body: { status: "charged", charge_id: "ch_7", order_registered: true, order_token: "otok_7" } }];
+      const { client, reservatePurchase } = registeringClient();
+      await payAndCutConnection(client);
+      await screen.findByText(/El cargo a tu tarjeta se realizó/);
+      expect(chargeBodies[0].attempt_id).toBe(FIXED);
+      expect(reservatePurchase).not.toHaveBeenCalled();
+    });
+
+    it("callback de éxito: tampoco vuelve a llamar /reservate", async () => {
+      const { client, reservatePurchase } = registeringClient();
+      renderPay(client);
+      await waitFor(() => expect(payButton().disabled).toBe(false));
+      window._handleStripePayment = async () => {
+        lastProps?.onStartPayAction();
+        await window.fetch(CHARGE_URL, { method: "POST", headers: {}, body: JSON.stringify({ stripeToken: "tok_1" }) }).catch(() => undefined);
+        lastProps?.onGafaPaySuccessAction({ message: "otok_ok" });
+      };
+      fireEvent.click(payButton());
+      await screen.findByText(/El cargo a tu tarjeta se realizó/);
+      expect(reservatePurchase).not.toHaveBeenCalled();
+    });
   });
 
   it("processing → charged: muestra «Confirmando tu pago…» con Pagar desactivado, registra la compra y va a gracias", async () => {
@@ -329,7 +400,7 @@ describe("CheckoutModal: GafaPay dice si el intento se cobró (attempt_id + stri
     statusReplies = [
       { status: 200, body: { status: "processing", charge_id: null, order_registered: false } },
       { status: 200, body: { status: "processing", charge_id: null, order_registered: false } },
-      { status: 200, body: { status: "charged", charge_id: "ch_2", order_registered: true } },
+      { status: 200, body: { status: "charged", charge_id: "ch_2", order_registered: true, order_token: "otok_2" } },
     ];
     const { client, reservatePurchase } = registeringClient();
     await payAndCutConnection(client);
