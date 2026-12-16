@@ -75,7 +75,10 @@ function dropRetryInvites(text: string): string {
  * - Sin mensaje: usa fallback, el hecho concreto del camino que falló.
  * Nunca inventa una causa que el error no trae.
  */
-export function paymentErrorText(raw?: string | null, fallback = "El pago no se completó."): string {
+/** Textos del aviso que siguen el idioma del checkout (storeCreditCopy). Sin copy: español. */
+export type PaymentErrorCopy = { processorInternalError?: string };
+
+export function paymentErrorText(raw?: string | null, fallback = "El pago no se completó.", copy?: PaymentErrorCopy): string {
   const text = String(raw ?? "")
     .replace(/\s+/g, " ")
     .replace(/^ocurri[oó] un error al completar el pago( con \w+)?\.?\s*/i, "")
@@ -98,7 +101,7 @@ export function paymentErrorText(raw?: string | null, fallback = "El pago no se 
   }
   // 500 genérico de GafaPay ("Falla inesperada. Intente luego. <excepción PHP>"): nunca se muestra el detalle técnico.
   if (/falla inesperada|must be of type|stack trace|\.php\b/i.test(text)) {
-    return withCode("El procesador de pago tuvo un error interno.");
+    return withCode(copy?.processorInternalError ?? "El procesador de pago tuvo un error interno.");
   }
 
   const human = humanizeCheckoutError(text);

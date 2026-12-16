@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { paymentErrorText } from "./checkoutErrorMessage";
+import { storeCreditCopy } from "../cart/storeCredit";
 
 const stripe = (rest: string) => "Ocurrió un error al completar el pago con Stripe. " + rest;
 
@@ -38,5 +39,13 @@ describe("paymentErrorText", () => {
     for (const raw of ["Your card was declined.", "card_declined", "Ocurrió un error", "No pudimos completar el pago. Inténtalo de nuevo.", "La tarjeta fue rechazada. Prueba con otra."]) {
       expect(paymentErrorText(raw)).not.toMatch(/int[eé]ntalo de nuevo|intenta de nuevo|prueba con otra|sin decir la causa/i);
     }
+  });
+
+  it("500 genérico de GafaPay: el error interno sigue el idioma del checkout (ES/EN/FR)", () => {
+    const raw = stripe("Falla inesperada. Intente luego. App\\Libraries\\Payments\\Stripe\\StripeHelper::createCustomer(): Argument #3 ($error) must be of type string, null given");
+    expect(paymentErrorText(raw, undefined, storeCreditCopy("es-MX"))).toBe("El procesador de pago tuvo un error interno.");
+    expect(paymentErrorText(raw, undefined, storeCreditCopy("en"))).toBe("The payment processor had an internal error.");
+    expect(paymentErrorText(raw, undefined, storeCreditCopy("fr-CA"))).toBe("Le processeur de paiement a rencontré une erreur interne.");
+    expect(paymentErrorText(stripe("ERROR-07: Falla inesperada"), undefined, storeCreditCopy("en"))).toBe("The payment processor had an internal error (ERROR-07).");
   });
 });

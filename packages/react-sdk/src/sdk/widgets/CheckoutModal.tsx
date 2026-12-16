@@ -559,7 +559,7 @@ export function CheckoutModal({
       setPendingPurchase(undefined);
       setChargeHold(false);
       // ERROR-13 trae una instrucción para el checkout, no una causa para el cliente.
-      setChargeFailure((conflict ? creditCopy.paymentNotCompleted : paymentErrorText(message)) + " " + creditCopy.noChargeMade);
+      setChargeFailure((conflict ? creditCopy.paymentNotCompleted : paymentErrorTextFor(message)) + " " + creditCopy.noChargeMade);
       return { done: true };
     }
     if (status.kind === "charged") {
@@ -645,7 +645,7 @@ export function CheckoutModal({
         part,
         reference: purchaseDiagnosticReference(attempt, part),
         charged: false,
-        error: conflict ? creditCopy.chargeStillConfirming : paymentErrorText(message, recoveryFact(outcome)),
+        error: conflict ? creditCopy.chargeStillConfirming : paymentErrorTextFor(message, recoveryFact(outcome)),
       });
       return true;
     } finally {
@@ -892,6 +892,8 @@ export function CheckoutModal({
   const storeCreditEnabled = config?.canRedeemStoreCredit === true && Boolean(studioCurrency);
   const creditCurrency = studioCurrency ?? currency;
   const creditCopy = storeCreditCopy(language ?? creditCurrency.locale);
+  // Error de pago en el idioma del checkout (los textos con copy propio siguen creditCopy).
+  const paymentErrorTextFor = (raw?: string | null, fallback?: string) => paymentErrorText(raw, fallback, creditCopy);
   const creditFormatter = useMemo(
     () => storeCreditNumberFormat(creditCurrency, language),
     [creditCurrency, language],
@@ -1702,7 +1704,7 @@ export function CheckoutModal({
           const charged = Boolean(split.enrollmentPayment) && split.notice?.error !== PAYMENT_ALREADY_SUBMITTED;
           await checkPurchase(
             attempt, "enrollment", charged, true,
-            paymentErrorText(split.notice?.error, "No se pudo cobrar o registrar la matrícula."),
+            paymentErrorTextFor(split.notice?.error, "No se pudo cobrar o registrar la matrícula."),
           );
           return;
         }
@@ -1768,7 +1770,7 @@ export function CheckoutModal({
         attempt, splitEnrollment ? "membership" : "purchase", charged, true,
         alreadyClaimed
           ? undefined
-          : paymentErrorText(error instanceof Error ? error.message : undefined, "No se pudo registrar la compra."),
+          : paymentErrorTextFor(error instanceof Error ? error.message : undefined, "No se pudo registrar la compra."),
       );
     } finally {
       setPaying(false);
@@ -1927,7 +1929,7 @@ export function CheckoutModal({
     } catch (error) {
       await checkPurchase(
         attempt, "purchase", false, false,
-        paymentErrorText(error instanceof Error ? error.message : undefined, "El pago alojado no se completó."),
+        paymentErrorTextFor(error instanceof Error ? error.message : undefined, "El pago alojado no se completó."),
       );
     } finally {
       setPaying(false);
