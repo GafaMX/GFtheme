@@ -8,6 +8,7 @@ describe("paymentErrorText", () => {
     [stripe("ERROR-05: Your card was declined."), "La tarjeta fue rechazada (ERROR-05)."],
     [stripe("ERROR-06: Your card has insufficient funds."), "La tarjeta no tiene fondos suficientes (ERROR-06)."],
     [stripe("ERROR-07: SQLSTATE[HY000] [2002] Connection refused"), "El procesador de pago tuvo un error interno al guardar el cobro (ERROR-07)."],
+    [stripe("Falla inesperada. Intente luego. App\\Libraries\\Payments\\Stripe\\StripeHelper::createCustomer(): Argument #3 ($error) must be of type string, null given, called in /home/site/wwwroot/app/Http/Controllers/Stripe/StripeController.php on line 244"), "El procesador de pago tuvo un error interno."],
     ["Failed to fetch", "Se cortó la conexión con el procesador de pago antes de recibir su respuesta."],
     ["Load failed", "Se cortó la conexión con el procesador de pago antes de recibir su respuesta."],
     ["Request timed out", "El procesador de pago tardó demasiado en responder."],

@@ -96,6 +96,10 @@ export function paymentErrorText(raw?: string | null, fallback = "El pago no se 
   if (/sqlstate|connection refused|database|base de datos/i.test(text)) {
     return withCode("El procesador de pago tuvo un error interno al guardar el cobro.");
   }
+  // 500 genérico de GafaPay ("Falla inesperada. Intente luego. <excepción PHP>"): nunca se muestra el detalle técnico.
+  if (/falla inesperada|must be of type|stack trace|\.php\b/i.test(text)) {
+    return withCode("El procesador de pago tuvo un error interno.");
+  }
 
   const human = humanizeCheckoutError(text);
   if (human !== GENERIC_PAYMENT_ERROR) {
