@@ -54,6 +54,14 @@ import {
 import { installStripeCardTheme } from "../payments/stripeCardStyle";
 import { paymentErrorText, humanizeCheckoutError, isClearPreChargeDecline } from "../payments/checkoutErrorMessage";
 import { showToast } from "../toast/toastStore";
+import {
+  armChargeAttempt,
+  armedChargeAttempt,
+  disarmChargeAttempt,
+  pollChargeStatus,
+  type ChargeAttempt,
+  type ChargeStatusOutcome,
+} from "../payments/gafaPayChargeStatus";
 import { ToastHost } from "../toast/ToastHost";
 import { useGafaThemeOptional } from "../theme/theme";
 import { deepLinkMissNotice } from "../cart/checkoutDeepLink";
@@ -260,10 +268,15 @@ type PaymentAttempt = {
   recover: (part: PurchasePart) => Promise<PurchaseRecovery>;
   // A write or an uncertain gateway call already needs reconciliation.
   settlementStarted: boolean;
+  /** Stripe card charge of the last Pagar click; its attempt_id lets GafaPay say if it was charged. */
+  charge?: ChargeAttempt;
 };
 
+// Derived from the charge attempt_id when there is one, so support can find it in GafaPay/Stripe
+// (metadata buq_attempt_id).
 function purchaseDiagnosticReference(attempt: PaymentAttempt, part: PurchasePart): string {
-  return part === "purchase" ? attempt.reference : `${attempt.reference}:${part}`;
+  const base = attempt.charge?.id ?? attempt.reference;
+  return part === "purchase" ? base : `${base}:${part}`;
 }
 
 function cartPurchaseKey(lines: CartLine[]): string {
@@ -403,6 +416,8 @@ export function CheckoutModal({
   const [paying, setPaying] = useState(false);
   /** Error ambiguo de GafaPay: releyendo el historial antes de decidir. */
   const [confirmingPayment, setConfirmingPayment] = useState(false);
+  /** GafaPay confirmó que el intento NO se cobró: error claro y Pagar activo. */
+  const [chargeFailure, setChargeFailure] = useState<string>();
   /** Membresía: como v1, guardar tarjeta + renovar van ON y ocultos. */
   const [saveCard, setSaveCard] = useState(true);
   const [autoRenew, setAutoRenew] = useState(true);
@@ -529,6 +544,8 @@ export function CheckoutModal({
     setPaying(true);
     const part = splitEnrollment ? "membership" : "purchase";
     const clearDecline = isClearPreChargeDecline(message);
+    const charge = attempt.charge;
+    disarmChargeAttempt(charge);
     try {
       let outcome = await attempt.recover(part);
       if (outcome === "confirmed") return true;
@@ -538,10 +555,30 @@ export function CheckoutModal({
       }
       if (!clearDecline) {
         setConfirmingPayment(true);
+        // Ask GafaPay whether this attempt_id was charged (it asks Stripe). Without the
+        // endpoint, or without a final answer, the history path below decides as before.
+        const status: ChargeStatusOutcome = charge && outcome !== "registered-part"
+          ? await pollChargeStatus(charge)
+          : { kind: "unknown", reason: "not-sent" };
+        if (status.kind === "not_charged") {
+          if (message) console.warn("[gafa-sdk] Error de GafaPay sin cargo: " + message);
+          paymentAttemptRef.current = null;
+          setChargeHold(false);
+          setChargeFailure(paymentErrorText(message) + " " + creditCopy.noChargeMade);
+          return true;
+        }
         for (let poll = 0; poll < GATEWAY_ERROR_POLL.attempts && outcome !== "registered-part"; poll += 1) {
           await new Promise((resolve) => window.setTimeout(resolve, GATEWAY_ERROR_POLL.intervalMs));
           outcome = await attempt.recover(part);
           if (outcome === "confirmed") return true;
+        }
+        if (status.kind === "charged") {
+          // Charged but the purchase is not in the history: never invite another payment.
+          const reference = purchaseDiagnosticReference(attempt, part);
+          if (message) console.warn("[gafa-sdk] GafaPay cobró (" + (status.chargeId ?? "sin charge_id") + ") pero la compra no está registrada: " + message);
+          setPendingPurchase({ part, reference, charged: true, error: recoveryFact(outcome) });
+          reportCheckoutChargedNotRegistered(reference, part);
+          return true;
         }
       }
       if (message) console.warn("[gafa-sdk] Error de GafaPay sin confirmar: " + message);
@@ -1716,6 +1753,7 @@ export function CheckoutModal({
     }
     chargedRef.current = true;
     setChargeHold(true);
+    disarmChargeAttempt(attempt?.charge);
     if (confirm) {
       void confirm(result);
       return;
@@ -1730,6 +1768,7 @@ export function CheckoutModal({
     confirmed?: boolean;
   }) {
     setPendingPurchase(undefined);
+    setChargeFailure(undefined);
     const paidTotal = total;
     setThanks({
       purchaseId: result.purchaseId,
@@ -2179,6 +2218,7 @@ export function CheckoutModal({
       }
       chargeStartedRef.current = Date.now();
       preparePaymentConfirmation();
+      armStripeCharge(true);
       const triggered = await triggerGafaPayConfirm(selectedMethod?.slug ?? "");
       if (!triggered) {
         if (paymentAttemptRef.current) paymentAttemptRef.current.confirm = undefined;
@@ -2222,6 +2262,22 @@ export function CheckoutModal({
     return attempt;
   }
 
+  /**
+   * Stripe card charge: one attempt_id per Pagar click (fresh=true). GafaPay's own submit
+   * (onStart) only arms one if the click did not already. GafaPayFront adds nothing itself:
+   * the fetch wrapper puts attempt_id on the charge request while it is armed.
+   */
+  function armStripeCharge(fresh = false) {
+    const attempt = paymentAttemptRef.current;
+    if (!attempt || selectedMethod?.slug !== "stripe" || !brandSlug) return;
+    if (!fresh && attempt.charge && armedChargeAttempt() === attempt.charge) return;
+    disarmChargeAttempt(attempt.charge);
+    attempt.charge = armChargeAttempt({
+      brand: brandSlug,
+      amount: splitEnrollment ? membershipExpectedTotal : total,
+    });
+  }
+
   function preparePaymentConfirmation() {
     const attempt = ensurePaymentAttempt();
     if (attempt.settlementStarted || attempt.confirm) return;
@@ -2233,6 +2289,7 @@ export function CheckoutModal({
   }
 
   function handlePayClick() {
+    setChargeFailure(undefined);
     if (pendingPurchase) {
       void proceedToPay();
       return;
@@ -2540,6 +2597,12 @@ export function CheckoutModal({
                   </div>
                 </div>
               ) : (
+                <>
+                {chargeFailure ? (
+                  <div className="gafa-sdk-state gafa-sdk-state--error gafa-checkout-charge-failure" role="alert">
+                    {chargeFailure}
+                  </div>
+                ) : null}
                 <PayPanel
                   methods={paymentMethods}
                   selectedMethodId={selectedMethodId}
@@ -2567,6 +2630,7 @@ export function CheckoutModal({
                   onHostedClose={releaseHostedWait}
                   onStart={() => {
                     preparePaymentConfirmation();
+                    armStripeCharge();
                     setPaying(true);
                     if (selectedMethod?.slug === "paypal") paypalFlowRef.current = true;
                     if (selectedMethod?.slug === "recurrente" || selectedMethod?.slug === "paypal") {
@@ -2624,6 +2688,7 @@ export function CheckoutModal({
                       : undefined
                   }
                 />
+                </>
               )}
               {needsDirectMethod && !pendingPurchase ? <p role="status">{creditCopy.directPayment}</p> : null}
             </section>

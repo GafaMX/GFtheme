@@ -1,0 +1,210 @@
+/**
+ * Saber si un intento de cobro con tarjeta (Stripe vía GafaPay) se cobró.
+ *
+ * GafaPayFront arma y manda el cobro él mismo (no hay prop para campos extra).
+ * Su fetch es `isomorphic-unfetch`, que guarda `window.fetch` al evaluarse el
+ * bundle; por eso el envoltorio se instala ANTES de cargar frontpay. Mientras
+ * hay un intento armado, agrega `attempt_id` al cuerpo JSON de las rutas de
+ * cobro y guarda la URL base y el Authorization de esa petición: la consulta
+ * de estado usa el mismo prefijo y la misma autenticación de marca.
+ *
+ * Contrato con GafaPay (Pablo, 16 dic 2026): nombres en GAFAPAY_CHARGE_STATUS.
+ */
+
+export const GAFAPAY_CHARGE_STATUS = {
+  /** Rutas de cobro (POST {base}/api/<ruta>) que reciben el id del intento. */
+  chargeRoutes: [
+    "stripe.processpayment",
+    "stripe.processpaymentwithshipping",
+    "stripe.process.clientpaymentbycard",
+    "stripe.process.clientpaymentbycardwithshipping",
+  ],
+  /** Campo del cuerpo del cobro y parámetro de la consulta. */
+  attemptField: "attempt_id",
+  /** GET {base}/api/<statusRoute>?brand=<slug>&attempt_id=<uuid> */
+  statusRoute: "stripe.chargestatus",
+  brandParam: "brand",
+  /** Mismo valor que GAFA_PAY_API_URL dentro de GafaPayFront; se usa si no se capturó la base del cobro. */
+  defaultApiUrl: "https://gafapay-api.azurewebsites.net",
+} as const;
+
+/** ~30 s de consulta mientras GafaPay responde "processing" o falla la red. Mutable para tests. */
+export const CHARGE_STATUS_POLL = { intervalMs: 3_000, attempts: 10 };
+
+export type ChargeAttempt = {
+  id: string;
+  brand: string;
+  amount: number;
+  /** El cobro salió con este id (lo vio el envoltorio de fetch). */
+  sent: boolean;
+  apiBase?: string;
+  authorization?: string;
+};
+
+export type ChargeStatus = {
+  status: "charged" | "not_charged" | "processing";
+  chargeId: string | null;
+  orderRegistered: boolean;
+};
+
+export type ChargeStatusOutcome =
+  | { kind: "charged"; chargeId: string | null; orderRegistered: boolean }
+  | { kind: "not_charged" }
+  /** Sin endpoint (404/405/501), sin datos para preguntar o sin respuesta final: se usa el camino del historial. */
+  | { kind: "unknown"; reason: "unsupported" | "not-sent" | "exhausted" };
+
+export function newAttemptId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20);
+}
+
+let armed: ChargeAttempt | null = null;
+
+/**
+ * Un clic en Pagar = un intento nuevo. Un reenvío automático del MISMO cobro
+ * (mismo monto) conserva el id: Stripe lo usa como Idempotency-Key y rechaza
+ * una llave repetida con otro monto, así que con otro monto el id es nuevo.
+ */
+export function armChargeAttempt(input: { brand: string; amount: number; resend?: ChargeAttempt | null }): ChargeAttempt {
+  const previous = input.resend;
+  const attempt: ChargeAttempt =
+    previous && Math.abs(previous.amount - input.amount) < 0.005 && previous.brand === input.brand
+      ? previous
+      : { id: newAttemptId(), brand: input.brand, amount: input.amount, sent: false };
+  armed = attempt;
+  return attempt;
+}
+
+export function disarmChargeAttempt(attempt?: ChargeAttempt | null): void {
+  if (!attempt || armed === attempt) armed = null;
+}
+
+export function armedChargeAttempt(): ChargeAttempt | null {
+  return armed;
+}
+
+const CHARGE_URL = new RegExp(
+  "^(.*)/api/(" + GAFAPAY_CHARGE_STATUS.chargeRoutes.map((route) => route.replace(/\./g, "\\.")).join("|") + ")/?(?:[?#].*)?$",
+  "i",
+);
+
+function headerValue(headers: unknown, name: string): string | undefined {
+  if (!headers) return undefined;
+  if (typeof Headers !== "undefined" && headers instanceof Headers) return headers.get(name) ?? undefined;
+  if (Array.isArray(headers)) {
+    const hit = headers.find((pair) => String(pair?.[0]).toLowerCase() === name.toLowerCase());
+    return hit ? String(hit[1]) : undefined;
+  }
+  if (typeof headers === "object") {
+    for (const [key, value] of Object.entries(headers as Record<string, unknown>)) {
+      if (key.toLowerCase() === name.toLowerCase() && value != null) return String(value);
+    }
+  }
+  return undefined;
+}
+
+/** Devuelve el init con attempt_id agregado si la petición es un cobro y hay intento armado. */
+export function tagChargeRequest(url: string, init?: RequestInit): RequestInit | undefined {
+  const attempt = armed;
+  if (!attempt) return init;
+  const match = CHARGE_URL.exec(url);
+  if (!match) return init;
+  if (String(init?.method ?? "GET").toUpperCase() !== "POST" || typeof init?.body !== "string") return init;
+  let body: unknown;
+  try {
+    body = JSON.parse(init.body);
+  } catch {
+    return init;
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return init;
+  attempt.sent = true;
+  attempt.apiBase = match[1];
+  attempt.authorization = headerValue(init.headers, "Authorization") ?? attempt.authorization;
+  return { ...init, body: JSON.stringify({ ...(body as Record<string, unknown>), [GAFAPAY_CHARGE_STATUS.attemptField]: attempt.id }) };
+}
+
+let installed = false;
+
+/** Envuelve window.fetch una sola vez. Llamar antes de cargar GafaPayFront. */
+export function installChargeAttemptFetch(): void {
+  if (installed || typeof window === "undefined" || typeof window.fetch !== "function") return;
+  installed = true;
+  const original = window.fetch.bind(window);
+  window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    try {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      return original(input, tagChargeRequest(url, init));
+    } catch {
+      return original(input, init);
+    }
+  }) as typeof window.fetch;
+}
+
+/** Solo tests. */
+export function resetChargeAttemptState(): void {
+  armed = null;
+  installed = false;
+}
+
+export function chargeStatusUrl(attempt: ChargeAttempt): string {
+  const base = (attempt.apiBase || GAFAPAY_CHARGE_STATUS.defaultApiUrl).replace(/\/+$/, "");
+  const params = new URLSearchParams({
+    [GAFAPAY_CHARGE_STATUS.brandParam]: attempt.brand,
+    [GAFAPAY_CHARGE_STATUS.attemptField]: attempt.id,
+  });
+  return base + "/api/" + GAFAPAY_CHARGE_STATUS.statusRoute + "?" + params.toString();
+}
+
+class UnsupportedStatus extends Error {}
+
+/** Una consulta. Lanza UnsupportedStatus si no hay endpoint; cualquier otro throw es transitorio. */
+export async function fetchChargeStatus(attempt: ChargeAttempt, fetcher: typeof fetch = fetch): Promise<ChargeStatus> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (attempt.authorization) headers.Authorization = attempt.authorization;
+  const response = await fetcher(chargeStatusUrl(attempt), { method: "GET", headers });
+  if ([400, 401, 403, 404, 405, 501].includes(response.status)) throw new UnsupportedStatus(String(response.status));
+  if (!response.ok) throw new Error("charge-status " + response.status);
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch {
+    throw new UnsupportedStatus("not-json");
+  }
+  const raw = (data && typeof data === "object" && "data" in (data as object) && !("status" in (data as object))
+    ? (data as { data: unknown }).data
+    : data) as Record<string, unknown> | null;
+  const status = raw?.status;
+  if (status !== "charged" && status !== "not_charged" && status !== "processing") throw new UnsupportedStatus("shape");
+  return {
+    status,
+    chargeId: typeof raw?.charge_id === "string" && raw.charge_id ? raw.charge_id : null,
+    orderRegistered: raw?.order_registered === true,
+  };
+}
+
+/** Consulta hasta tener respuesta final ("processing" o red caída = esperar y volver a preguntar). */
+export async function pollChargeStatus(
+  attempt: ChargeAttempt,
+  options: { fetcher?: typeof fetch; poll?: { intervalMs: number; attempts: number } } = {},
+): Promise<ChargeStatusOutcome> {
+  if (!attempt.sent) return { kind: "unknown", reason: "not-sent" };
+  const poll = options.poll ?? CHARGE_STATUS_POLL;
+  const fetcher = options.fetcher ?? ((input: RequestInfo | URL, init?: RequestInit) => window.fetch(input, init));
+  for (let round = 0; round < poll.attempts; round += 1) {
+    if (round > 0) await new Promise((resolve) => setTimeout(resolve, poll.intervalMs));
+    try {
+      const result = await fetchChargeStatus(attempt, fetcher);
+      if (result.status === "charged") {
+        return { kind: "charged", chargeId: result.chargeId, orderRegistered: result.orderRegistered };
+      }
+      if (result.status === "not_charged") return { kind: "not_charged" };
+    } catch (error) {
+      if (error instanceof UnsupportedStatus) return { kind: "unknown", reason: "unsupported" };
+    }
+  }
+  return { kind: "unknown", reason: "exhausted" };
+}
