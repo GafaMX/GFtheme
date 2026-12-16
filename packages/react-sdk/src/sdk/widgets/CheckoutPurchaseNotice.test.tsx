@@ -28,4 +28,26 @@ describe("checkout purchase notice", () => {
     expect(await screen.findByText(copied)).toBeTruthy();
     expect(writeText).toHaveBeenCalledExactlyOnceWith(reference);
   });
+
+  it("muestra solo el error claro, sin pedir revisar el historial", () => {
+    render(
+      <CheckoutPurchaseNotice
+        reference={reference}
+        charged={false}
+        error="Se cortó la conexión con el procesador de pago antes de recibir su respuesta."
+        copy={storeCreditCopy("es")}
+      />,
+    );
+    expect(screen.getByRole("status").textContent).toBe(
+      "Se cortó la conexión con el procesador de pago antes de recibir su respuesta.",
+    );
+    expect(document.body.textContent).not.toContain("No pudimos confirmar tu compra");
+  });
+
+  it("si ya se cobró, el aviso de cobro manda aunque haya causa", () => {
+    render(<CheckoutPurchaseNotice reference={reference} charged error="x" copy={storeCreditCopy("es")} />);
+    expect(screen.getByText("No vuelvas a pagar; ya recibimos tu cobro.")).toBeTruthy();
+    expect(document.body.textContent).toContain("El cargo a tu tarjeta se realizó.");
+    expect(document.body.textContent).not.toMatch(/cobrarte dos veces|revisa tu historial/);
+  });
 });

@@ -52,7 +52,7 @@ import {
   resolveCrossSellItems,
 } from "../cart/crossSell";
 import { installStripeCardTheme } from "../payments/stripeCardStyle";
-import { humanizeCheckoutError, isClearPreChargeDecline } from "../payments/checkoutErrorMessage";
+import { paymentErrorText, humanizeCheckoutError, isClearPreChargeDecline } from "../payments/checkoutErrorMessage";
 import { showToast } from "../toast/toastStore";
 import { ToastHost } from "../toast/ToastHost";
 import { useGafaThemeOptional } from "../theme/theme";
@@ -418,6 +418,8 @@ export function CheckoutModal({
     part: PurchasePart;
     reference: string;
     charged: boolean;
+    /** Error claro de lo que pasó; se conserva al pulsar «Revisar compra». */
+    error: string;
   }>();
   const chargeStartedRef = useRef<number | null>(null);
   const priorPurchasesRef = useRef<Set<number> | null>(null);
@@ -454,11 +456,31 @@ export function CheckoutModal({
       }).map((purchase) => [purchase.id, purchase]));
       if (matches.size === 0) return hasNewPurchase ? "other-status" : "not-found";
       if (matches.size !== 1) return "unconfirmed";
-      if (part === "membership" || reservation || linkedReservationId) return "registered-part";
-      await finishHostedPurchase({ purchaseId: part === "purchase" ? matches.keys().next().value : undefined });
+      const classBooking = Boolean(reservation || linkedReservationId);
+      if (part === "membership" || (part === "enrollment" && classBooking)) return "registered-part";
+      // A paid purchase is in the history: never invite another payment. For a class the
+      // seat may still be registering, so the thank-you says the charge is in but pending.
+      await finishHostedPurchase({
+        purchaseId: part === "purchase" ? matches.keys().next().value : undefined,
+        confirmed: !classBooking,
+      });
       return "confirmed";
     } catch {
       return "unconfirmed";
+    }
+  }
+
+  /** Hecho concreto cuando no hay mensaje de la pasarela: lo que dice el historial. */
+  function recoveryFact(outcome: PurchaseRecovery): string {
+    switch (outcome) {
+      case "registered-part":
+        return "La compra aparece pagada en tu historial, pero el registro no se completó.";
+      case "other-status":
+        return "Tu historial tiene una compra nueva que todavía no aparece como pagada.";
+      case "not-found":
+        return "No aparece ninguna compra nueva en tu historial.";
+      default:
+        return "No se pudo leer tu historial de compras para ver si el pago quedó registrado.";
     }
   }
 
@@ -467,11 +489,12 @@ export function CheckoutModal({
     part: PurchasePart,
     cardCharged: boolean,
     report = false,
+    detail?: string,
   ) {
     const outcome = await attempt.recover(part);
     if (outcome === "confirmed") return;
     const reference = purchaseDiagnosticReference(attempt, part);
-    setPendingPurchase({ part, reference, charged: cardCharged });
+    setPendingPurchase({ part, reference, charged: cardCharged, error: detail ?? recoveryFact(outcome) });
     if (cardCharged && (outcome === "unconfirmed" || outcome === "not-found" || outcome === "other-status") && report) reportCheckoutChargedNotRegistered(reference, part);
   }
 
@@ -481,7 +504,13 @@ export function CheckoutModal({
     attempt.settlementStarted = true;
     attempt.confirm = undefined;
     setPaying(true);
-    void checkPurchase(attempt, splitEnrollment ? "membership" : "purchase", false)
+    void checkPurchase(
+      attempt,
+      splitEnrollment ? "membership" : "purchase",
+      false,
+      false,
+      "Se cerró la ventana de pago antes de recibir la confirmación del cobro.",
+    )
       .finally(() => setPaying(false));
     return true;
   }
@@ -489,7 +518,8 @@ export function CheckoutModal({
   // GafaPay reported an error after Pagar. Only a clear pre-charge decline AND a history
   // with no new purchase of any status is a plain decline (toast, retry). A paid purchase
   // goes to the thank-you screen. Anything ambiguous is re-read for a few seconds (the
-  // charge may still be registering) and otherwise keeps the "could not confirm" notice.
+  // charge may still be registering); if it is still not paid, the notice shows the
+  // concrete cause of the error and keeps retry locked so nobody is charged twice.
   // Returns true when the error was already settled here.
   async function settleGatewayError(message?: string): Promise<boolean> {
     const attempt = paymentAttemptRef.current;
@@ -514,7 +544,13 @@ export function CheckoutModal({
           if (outcome === "confirmed") return true;
         }
       }
-      setPendingPurchase({ part, reference: purchaseDiagnosticReference(attempt, part), charged: false });
+      if (message) console.warn("[gafa-sdk] Error de GafaPay sin confirmar: " + message);
+      setPendingPurchase({
+        part,
+        reference: purchaseDiagnosticReference(attempt, part),
+        charged: false,
+        error: paymentErrorText(message, recoveryFact(outcome)),
+      });
       return true;
     } finally {
       setConfirmingPayment(false);
@@ -1562,7 +1598,10 @@ export function CheckoutModal({
             if (split.warning) showToast(split.warning, "error");
           }
           const charged = Boolean(split.enrollmentPayment) && split.notice?.error !== PAYMENT_ALREADY_SUBMITTED;
-          await checkPurchase(attempt, "enrollment", charged, true);
+          await checkPurchase(
+            attempt, "enrollment", charged, true,
+            paymentErrorText(split.notice?.error, "No se pudo cobrar o registrar la matrícula."),
+          );
           return;
         }
         const paidTotal = usedStoreCredit > 0
@@ -1620,7 +1659,10 @@ export function CheckoutModal({
       onCompleted?.({ purchaseId, reservationId });
     } catch (error) {
       const charged = chargedRef.current && !(error instanceof Error && error.message === PAYMENT_ALREADY_SUBMITTED);
-      await checkPurchase(attempt, splitEnrollment ? "membership" : "purchase", charged, true);
+      await checkPurchase(
+        attempt, splitEnrollment ? "membership" : "purchase", charged, true,
+        paymentErrorText(error instanceof Error ? error.message : undefined, "No se pudo registrar la compra."),
+      );
     } finally {
       setPaying(false);
     }
@@ -1685,13 +1727,14 @@ export function CheckoutModal({
     purchaseId?: number | null;
     reservationId?: number;
     isWaitlist?: boolean;
+    confirmed?: boolean;
   }) {
     setPendingPurchase(undefined);
     const paidTotal = total;
     setThanks({
       purchaseId: result.purchaseId,
       reservationId: result.reservationId,
-      confirmed: true,
+      confirmed: result.confirmed ?? true,
       isWaitlist: Boolean(result.isWaitlist) || waitlistPurchase,
       paidTotal,
       usedStoreCredit: usedStoreCredit > 0,
@@ -1771,8 +1814,11 @@ export function CheckoutModal({
       stopPopupWatchRef.current?.();
       stopPopupWatchRef.current = null;
       await finishHostedPurchase({ purchaseId, reservationId: done.reservationId });
-    } catch {
-      await checkPurchase(attempt, "purchase", false);
+    } catch (error) {
+      await checkPurchase(
+        attempt, "purchase", false, false,
+        paymentErrorText(error instanceof Error ? error.message : undefined, "El pago alojado no se completó."),
+      );
     } finally {
       setPaying(false);
     }
@@ -2015,7 +2061,7 @@ export function CheckoutModal({
       if (pendingPurchase && attempt?.settlementStarted) {
         setPaying(true);
         try {
-          await checkPurchase(attempt, pendingPurchase.part, pendingPurchase.charged);
+          await checkPurchase(attempt, pendingPurchase.part, pendingPurchase.charged, false, pendingPurchase.error);
         } finally {
           setPaying(false);
         }
@@ -2463,6 +2509,7 @@ export function CheckoutModal({
                   key={pendingPurchase.reference}
                   reference={pendingPurchase.reference}
                   charged={pendingPurchase.charged}
+                  error={pendingPurchase.error}
                   copy={creditCopy}
                   client={client}
                   brandSlug={brandSlug}
@@ -3683,7 +3730,7 @@ function ThanksPanel({
       <h2 id="gafa-checkout-title">
         {thanks?.isWaitlist
           ? "Estás en la lista de espera"
-          : reservation
+          : reservation && thanks?.confirmed !== false
             ? "¡Reserva confirmada!"
             : "¡Gracias por tu compra!"}
       </h2>
@@ -3694,8 +3741,9 @@ function ThanksPanel({
 
       {thanks?.confirmed === false ? (
         <p className="gafa-checkout-thanks__pending" role="status">
-          Tu cobro ya se hizo, pero seguimos confirmando la compra. Si en unos minutos no ves tus
-          créditos, escríbenos con el número de orden.
+          {reservation
+            ? "Tu cobro ya se hizo, pero seguimos confirmando tu lugar en la clase. Si en unos minutos no aparece en tus reservas, escríbenos con el número de orden."
+            : "Tu cobro ya se hizo, pero seguimos confirmando la compra. Si en unos minutos no ves tus créditos, escríbenos con el número de orden."}
         </p>
       ) : null}
 
