@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   armChargeAttempt,
+  CHARGE_STATUS_POLL,
   chargeStatusUrl,
   disarmChargeAttempt,
   fetchChargeStatus,
@@ -18,7 +19,7 @@ afterEach(() => resetChargeAttemptState());
 
 describe("gafaPayChargeStatus", () => {
   it.each(GAFAPAY_CHARGE_STATUS.chargeRoutes)("agrega attempt_id al cobro %s y guarda base + Authorization", (route) => {
-    const attempt = armChargeAttempt({ brand: "fitspin", amount: 1000 });
+    const attempt = armChargeAttempt({ amount: 1000 });
     const init = tagChargeRequest(API + "/api/" + route, post({ stripeToken: "tok" }));
     expect(JSON.parse(String(init?.body))).toEqual({ stripeToken: "tok", attempt_id: attempt.id });
     expect(attempt).toMatchObject({ sent: true, apiBase: API, authorization: "Bearer t" });
@@ -28,25 +29,25 @@ describe("gafaPayChargeStatus", () => {
     const init = post({ a: 1 });
     expect(tagChargeRequest(API + "/api/stripe.process.recurringpayment", init)).toBe(init);
     expect(tagChargeRequest(API + "/api/stripe.processpayment", init)).toBe(init);
-    const attempt = armChargeAttempt({ brand: "fitspin", amount: 10 });
+    const attempt = armChargeAttempt({ amount: 10 });
     expect(tagChargeRequest(API + "/api/stripe.processpayment", { method: "GET" })).toEqual({ method: "GET" });
     disarmChargeAttempt(attempt);
     expect(tagChargeRequest(API + "/api/stripe.processpayment", init)).toBe(init);
   });
 
   it("reenvío del mismo cobro conserva el id solo con el mismo monto", () => {
-    const first = armChargeAttempt({ brand: "fitspin", amount: 1000 });
-    expect(armChargeAttempt({ brand: "fitspin", amount: 1000, resend: first }).id).toBe(first.id);
-    expect(armChargeAttempt({ brand: "fitspin", amount: 900, resend: first }).id).not.toBe(first.id);
-    expect(armChargeAttempt({ brand: "fitspin", amount: 1000 }).id).not.toBe(first.id);
+    const first = armChargeAttempt({ amount: 1000 });
+    expect(armChargeAttempt({ amount: 1000, resend: first }).id).toBe(first.id);
+    expect(armChargeAttempt({ amount: 900, resend: first }).id).not.toBe(first.id);
+    expect(armChargeAttempt({ amount: 1000 }).id).not.toBe(first.id);
   });
 
-  it("URL de estado: misma base que el cobro, brand y attempt_id", () => {
-    const attempt = { id: "abc", brand: "fitspin", amount: 1, sent: true, apiBase: "https://x.test" };
-    expect(chargeStatusUrl(attempt)).toBe("https://x.test/api/stripe.chargestatus?brand=fitspin&attempt_id=abc");
+  it("URL de estado: misma base que el cobro y solo attempt_id (nunca brand)", () => {
+    const attempt = { id: "abc", amount: 1, sent: true, apiBase: "https://x.test" };
+    expect(chargeStatusUrl(attempt)).toBe("https://x.test/api/stripe.chargestatus?attempt_id=abc");
   });
 
-  const sent = () => ({ id: "a-1", brand: "fitspin", amount: 1, sent: true, apiBase: API, authorization: "Bearer t" });
+  const sent = () => ({ id: "a-1", amount: 1, sent: true, apiBase: API, authorization: "Bearer t" });
   const fast = { intervalMs: 1, attempts: 4 };
 
   it("charged / not_charged", async () => {
@@ -55,7 +56,7 @@ describe("gafaPayChargeStatus", () => {
       .toEqual({ kind: "charged", chargeId: "ch_1", orderRegistered: true });
     const notCharged = vi.fn(async () => json(200, { status: "not_charged", charge_id: null, order_registered: false }));
     expect(await pollChargeStatus(sent(), { fetcher: notCharged as typeof fetch, poll: fast })).toEqual({ kind: "not_charged" });
-    expect(charged.mock.calls[0][1]).toMatchObject({ method: "GET", headers: { Authorization: "Bearer t" } });
+    expect(charged.mock.calls[0][1]).toMatchObject({ method: "GET", headers: { Authorization: "Bearer t" }, credentials: "omit" });
   });
 
   it("processing → charged", async () => {
@@ -66,8 +67,8 @@ describe("gafaPayChargeStatus", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
-  it("404 / 501 / respuesta sin forma → unsupported, sin reintentar", async () => {
-    for (const res of [json(404, {}), json(501, {}), json(200, { ok: true })]) {
+  it("ERROR-01 405 / ERROR-02 404 / ERROR-10 422 / ERROR-12 403 / 501 / respuesta sin forma → unsupported, sin reintentar", async () => {
+    for (const res of [json(405, {}), json(404, {}), json(422, {}), json(403, {}), json(501, {}), json(200, { ok: true })]) {
       const fetcher = vi.fn(async () => res);
       expect(await pollChargeStatus(sent(), { fetcher: fetcher as typeof fetch, poll: fast })).toEqual({ kind: "unknown", reason: "unsupported" });
       expect(fetcher).toHaveBeenCalledTimes(1);
@@ -85,10 +86,53 @@ describe("gafaPayChargeStatus", () => {
     expect(down).toHaveBeenCalledTimes(4);
   });
 
+  it("429: espera más (duplica el intervalo o respeta Retry-After) y vuelve a preguntar", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi.fn()
+        .mockResolvedValueOnce(new Response("{}", { status: 429, headers: { "Retry-After": "7" } }))
+        .mockResolvedValueOnce(json(200, { status: "not_charged", charge_id: null, order_registered: false }));
+      const done = pollChargeStatus(sent(), { fetcher, poll: { intervalMs: 3000, attempts: 10 } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(6900);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(await done).toEqual({ kind: "not_charged" });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ritmo: 30 s de consulta quedan muy por debajo de 60/min y el tiempo total no pasa de ~30 s", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi.fn(async () => json(200, { status: "processing", charge_id: null, order_registered: false }));
+      const done = pollChargeStatus(sent(), { fetcher });
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(await done).toEqual({ kind: "unknown", reason: "exhausted" });
+      expect(fetcher.mock.calls.length).toBeLessThanOrEqual(10);
+      expect(60_000 / CHARGE_STATUS_POLL.intervalMs).toBeLessThanOrEqual(20);
+      const limited = vi.fn(async () => new Response("{}", { status: 429 }));
+      const slow = pollChargeStatus(sent(), { fetcher: limited });
+      await vi.advanceTimersByTimeAsync(40_000);
+      await slow;
+      expect(limited.mock.calls.length).toBeLessThanOrEqual(6);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("cobro que nunca salió → not-sent sin consultar", async () => {
     const fetcher = vi.fn();
     expect(await pollChargeStatus({ ...sent(), sent: false }, { fetcher, poll: fast })).toEqual({ kind: "unknown", reason: "not-sent" });
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("respuesta en la raíz (contrato final)", async () => {
+    const fetcher = vi.fn(async () => json(200, { status: "not_charged", charge_id: null, order_registered: false }));
+    expect(await fetchChargeStatus(sent(), fetcher as typeof fetch)).toEqual({ status: "not_charged", chargeId: null, orderRegistered: false });
   });
 
   it("acepta la respuesta envuelta en data", async () => {

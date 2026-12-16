@@ -152,6 +152,7 @@ describe("CheckoutModal: GafaPay dice si el intento se cobró (attempt_id + stri
   let chargeBodies: Record<string, unknown>[];
   let statusUrls: string[];
   let statusAuth: (string | undefined)[];
+  let statusCredentials: (RequestCredentials | undefined)[];
   let statusReplies: StatusReply[];
 
   beforeEach(() => {
@@ -160,6 +161,7 @@ describe("CheckoutModal: GafaPay dice si el intento se cobró (attempt_id + stri
     chargeBodies = [];
     statusUrls = [];
     statusAuth = [];
+    statusCredentials = [];
     statusReplies = [];
     lastProps = undefined;
     useCartStore.setState({ lines: [cartLine], reservation: null });
@@ -172,6 +174,7 @@ describe("CheckoutModal: GafaPay dice si el intento se cobró (attempt_id + stri
       if (url.startsWith(API + "/api/stripe.chargestatus?")) {
         statusUrls.push(url);
         statusAuth.push((init?.headers as Record<string, string> | undefined)?.Authorization);
+        statusCredentials.push(init?.credentials);
         const reply = statusReplies.length > 1 ? statusReplies.shift()! : statusReplies[0];
         if (!reply || reply === "network") throw new TypeError("Failed to fetch");
         return new Response(JSON.stringify(reply.body ?? {}), { status: reply.status, headers: { "Content-Type": "application/json" } });
@@ -227,7 +230,7 @@ describe("CheckoutModal: GafaPay dice si el intento se cobró (attempt_id + stri
     fireEvent.click(payButton());
   }
 
-  it("el cobro lleva attempt_id (UUID) y la consulta usa la misma base, marca y Authorization", async () => {
+  it("el cobro lleva attempt_id (UUID) y la consulta usa la misma base y Authorization, sin brand ni credentials", async () => {
     statusReplies = [{ status: 200, body: { status: "not_charged", charge_id: null, order_registered: false } }];
     await payAndCutConnection(mockClient({ listUserPurchases: vi.fn().mockResolvedValue([]) }));
     await screen.findByRole("alert");
@@ -236,9 +239,10 @@ describe("CheckoutModal: GafaPay dice si el intento se cobró (attempt_id + stri
     expect(chargeBodies[0].stripeToken).toBe("tok_1");
     const url = new URL(statusUrls[0]);
     expect(url.origin + url.pathname).toBe(API + "/api/stripe.chargestatus");
-    expect(url.searchParams.get("brand")).toBe("fitspin");
+    expect([...url.searchParams.keys()]).toEqual(["attempt_id"]);
     expect(url.searchParams.get("attempt_id")).toBe(id);
     expect(statusAuth[0]).toBe("Bearer brand-token");
+    expect(statusCredentials[0]).toBe("omit");
   });
 
   it("not_charged: error claro + «No se hizo ningún cargo a tu tarjeta.», Pagar activo y el siguiente clic manda otro attempt_id", async () => {
@@ -257,52 +261,85 @@ describe("CheckoutModal: GafaPay dice si el intento se cobró (attempt_id + stri
     expect(chargeBodies[1].attempt_id).not.toBe(chargeBodies[0].attempt_id);
   });
 
-  it("charged: relee el historial y va a gracias", async () => {
-    let charged = false;
+  /** Historial vacío; la compra aparece pagada cuando el checkout la registra con su propio /reservate. */
+  function registeringClient(overrides: Partial<GafaClient> = {}) {
+    let registered = false;
+    const reservatePurchase = vi.fn(async (payload: { paymentData?: unknown }) => {
+      registered = true;
+      void payload;
+      return { purchaseId: 99 };
+    });
+    const listUserPurchases = vi.fn(async () => (registered ? [paidAfter()] : []));
+    return { reservatePurchase, listUserPurchases, client: mockClient({ listUserPurchases, reservatePurchase, ...overrides }) };
+  }
+
+  it("charged (historial vacío): el checkout registra la compra con /reservate usando charge_id y va a gracias", async () => {
     statusReplies = [{ status: 200, body: { status: "charged", charge_id: "ch_1", order_registered: true } }];
-    const listUserPurchases = vi.fn(async () => (charged ? [paidAfter()] : []));
-    const client = mockClient({ listUserPurchases });
-    const statusFetch = window.fetch;
-    window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const res = await statusFetch(input, init);
-      if (String(input).includes("stripe.chargestatus")) charged = true;
-      return res;
-    }) as typeof window.fetch;
+    const { client, reservatePurchase } = registeringClient();
     await payAndCutConnection(client);
     await waitFor(() => expect(screen.getByText(/orden #99/i)).toBeTruthy());
     expect(statusUrls).toHaveLength(1);
+    expect(reservatePurchase).toHaveBeenCalledTimes(1);
+    expect(reservatePurchase.mock.calls[0][0]).toMatchObject({ paymentData: "ch_1", brandSlug: "fitspin", locationSlug: "polanco" });
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(client.reservatePurchase).not.toHaveBeenCalled();
+    expect(document.body.textContent ?? "").not.toMatch(/contacta al estudio/i);
   });
 
-  it("processing → charged: muestra «Confirmando tu pago…» con Pagar desactivado y luego gracias", async () => {
+  it("charged y la compra ya está pagada en el historial: no vuelve a registrar", async () => {
+    statusReplies = [{ status: 200, body: { status: "charged", charge_id: "ch_1", order_registered: true } }];
+    const reservatePurchase = vi.fn(async () => ({ purchaseId: 5 }));
+    const listUserPurchases = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValue([paidAfter()]);
+    await payAndCutConnection(mockClient({ listUserPurchases, reservatePurchase }));
+    await waitFor(() => expect(screen.getByText(/orden #99/i)).toBeTruthy());
+    expect(reservatePurchase).not.toHaveBeenCalled();
+  });
+
+  it("charged: un segundo error de GafaPay o un éxito tardío no registran dos veces", async () => {
+    statusReplies = [{ status: 200, body: { status: "charged", charge_id: "ch_1", order_registered: true } }];
+    const { client, reservatePurchase } = registeringClient();
+    await payAndCutConnection(client);
+    await waitFor(() => expect(statusUrls).toHaveLength(1));
+    lastProps?.onGafaPayErrAction({ message: "Failed to fetch" });
+    lastProps?.onGafaPaySuccessAction({ message: "tok_tardio" });
+    await waitFor(() => expect(screen.getByText(/orden #99/i)).toBeTruthy());
+    expect(reservatePurchase).toHaveBeenCalledTimes(1);
+  });
+
+  it("charged pero /reservate falla: aviso de cargo hecho con la referencia (= attempt_id) y sin reintento de pago", async () => {
+    statusReplies = [{ status: 200, body: { status: "charged", charge_id: "ch_3", order_registered: true } }];
+    const reservatePurchase = vi.fn().mockRejectedValue(Object.assign(new Error("Validation"), { status: 422 }));
+    await payAndCutConnection(mockClient({ listUserPurchases: vi.fn().mockResolvedValue([]), reservatePurchase }));
+    await screen.findByText("El cargo a tu tarjeta se realizó. Contacta al estudio con la referencia para que complete el registro de tu compra.");
+    expect(reservatePurchase).toHaveBeenCalledTimes(1);
+    const id = String(chargeBodies[0].attempt_id);
+    expect(document.querySelector(".gafa-checkout-purchase-notice__reference strong")?.textContent).toBe(id.slice(0, 8));
+    expect(screen.queryByRole("button", { name: /^pagar/i })).toBeNull();
+  });
+
+  it("charged sin charge_id: no hay con qué registrar, aviso de cargo hecho", async () => {
+    statusReplies = [{ status: 200, body: { status: "charged", charge_id: null, order_registered: true } }];
+    const { client, reservatePurchase } = registeringClient();
+    await payAndCutConnection(client);
+    await screen.findByText(/El cargo a tu tarjeta se realizó/);
+    expect(reservatePurchase).not.toHaveBeenCalled();
+  });
+
+  it("processing → charged: muestra «Confirmando tu pago…» con Pagar desactivado, registra la compra y va a gracias", async () => {
     CHARGE_STATUS_POLL.intervalMs = 120;
-    let charged = false;
     statusReplies = [
       { status: 200, body: { status: "processing", charge_id: null, order_registered: false } },
       { status: 200, body: { status: "processing", charge_id: null, order_registered: false } },
       { status: 200, body: { status: "charged", charge_id: "ch_2", order_registered: true } },
     ];
-    const listUserPurchases = vi.fn(async () => {
-      if (statusUrls.length >= 3) charged = true;
-      return charged ? [paidAfter()] : [];
-    });
-    await payAndCutConnection(mockClient({ listUserPurchases }));
+    const { client, reservatePurchase } = registeringClient();
+    await payAndCutConnection(client);
     await waitFor(() => {
       const button = screen.getByRole("button", { name: "Confirmando tu pago…" }) as HTMLButtonElement;
       expect(button.disabled).toBe(true);
     });
     await waitFor(() => expect(screen.getByText(/orden #99/i)).toBeTruthy(), { timeout: 3000 });
     expect(statusUrls).toHaveLength(3);
-  });
-
-  it("charged sin registro (order_registered false y sin compra en el historial): aviso de cargo hecho, referencia = attempt_id", async () => {
-    statusReplies = [{ status: 200, body: { status: "charged", charge_id: "ch_3", order_registered: false } }];
-    await payAndCutConnection(mockClient({ listUserPurchases: vi.fn().mockResolvedValue([]) }));
-    await screen.findByText("El cargo a tu tarjeta se realizó. Contacta al estudio con la referencia para que complete el registro de tu compra.");
-    const id = String(chargeBodies[0].attempt_id);
-    expect(document.querySelector(".gafa-checkout-purchase-notice__reference strong")?.textContent).toBe(id.slice(0, 8));
-    expect(screen.queryByRole("button", { name: /^pagar/i })).toBeNull();
+    expect(reservatePurchase).toHaveBeenCalledTimes(1);
   });
 
   it("endpoint 404: vuelve al camino del historial sin cambios (aviso con la causa, sin reintento)", async () => {
@@ -335,5 +372,21 @@ describe("CheckoutModal: GafaPay dice si el intento se cobró (attempt_id + stri
     await screen.findByRole("button", { name: "Ver historial de compras" });
     expect(statusUrls).toHaveLength(3);
     expect(screen.queryByText(/No se hizo ningún cargo/)).toBeNull();
+  });
+
+  it.each([[422], [403], [405]])("estado %i (ERROR-10/12/01): sin endpoint utilizable, vuelve al historial sin reintentar", async (status) => {
+    statusReplies = [{ status, body: { message: "ERROR" } }];
+    await payAndCutConnection(mockClient({ listUserPurchases: vi.fn().mockResolvedValue([]) }));
+    await screen.findByRole("button", { name: "Ver historial de compras" });
+    expect(statusUrls).toHaveLength(1);
+    expect(screen.queryByText(/No se hizo ningún cargo/)).toBeNull();
+  });
+
+  it("429: espera y vuelve a preguntar hasta tener respuesta", async () => {
+    statusReplies = [{ status: 429, body: {} }, { status: 200, body: { status: "not_charged", charge_id: null, order_registered: false } }];
+    await payAndCutConnection(mockClient({ listUserPurchases: vi.fn().mockResolvedValue([]) }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/No se hizo ningún cargo a tu tarjeta\.$/);
+    expect(statusUrls).toHaveLength(2);
   });
 });

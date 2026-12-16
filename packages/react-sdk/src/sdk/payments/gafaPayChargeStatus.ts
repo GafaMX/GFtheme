@@ -8,7 +8,13 @@
  * cobro y guarda la URL base y el Authorization de esa petición: la consulta
  * de estado usa el mismo prefijo y la misma autenticación de marca.
  *
- * Contrato con GafaPay (Pablo, 16 dic 2026): nombres en GAFAPAY_CHARGE_STATUS.
+ * Contrato con GafaPay (GAFApay PR #180, 16 dic 2026): nombres en GAFAPAY_CHARGE_STATUS.
+ * - GET /api/stripe.chargestatus?attempt_id=<uuid> con el Bearer del cobro. 200 con el
+ *   objeto en la raíz. NUNCA se manda brand: GafaPay toma la marca del token (un brand
+ *   que no coincide, p. ej. el slug, da ERROR-12 403).
+ * - La consulta no usa credentials (GafaPay no manda Access-Control-Allow-Credentials).
+ * - ERROR-10 (422), ERROR-12 (403), ERROR-01 (405) y ERROR-02 (404) = sin endpoint
+ *   utilizable: se vuelve al camino del historial. 429 = esperar y volver a preguntar.
  */
 
 export const GAFAPAY_CHARGE_STATUS = {
@@ -17,23 +23,26 @@ export const GAFAPAY_CHARGE_STATUS = {
     "stripe.processpayment",
     "stripe.processpaymentwithshipping",
     "stripe.process.clientpaymentbycard",
-    "stripe.process.clientpaymentbycardwithshipping",
+    "stripe.process.clientpaymentwithshippingbycard",
   ],
   /** Campo del cuerpo del cobro y parámetro de la consulta. */
   attemptField: "attempt_id",
-  /** GET {base}/api/<statusRoute>?brand=<slug>&attempt_id=<uuid> */
+  /** GET {base}/api/<statusRoute>?attempt_id=<uuid> (sin brand: sale del token). */
   statusRoute: "stripe.chargestatus",
-  brandParam: "brand",
   /** Mismo valor que GAFA_PAY_API_URL dentro de GafaPayFront; se usa si no se capturó la base del cobro. */
   defaultApiUrl: "https://gafapay-api.azurewebsites.net",
 } as const;
 
-/** ~30 s de consulta mientras GafaPay responde "processing" o falla la red. Mutable para tests. */
+/**
+ * ~30 s de consulta mientras GafaPay responde "processing", 429 o falla la red. Mutable para tests.
+ * El límite de GafaPay es 60 req/min por grupo; a 3 s son 20/min (10 consultas en 27 s) y tras un
+ * 429 la espera se duplica (o respeta Retry-After) sin pasar de intervalMs × attempts en total.
+ */
 export const CHARGE_STATUS_POLL = { intervalMs: 3_000, attempts: 10 };
+const RATE_LIMIT_MAX_WAIT_MS = 15_000;
 
 export type ChargeAttempt = {
   id: string;
-  brand: string;
   amount: number;
   /** El cobro salió con este id (lo vio el envoltorio de fetch). */
   sent: boolean;
@@ -69,12 +78,12 @@ let armed: ChargeAttempt | null = null;
  * (mismo monto) conserva el id: Stripe lo usa como Idempotency-Key y rechaza
  * una llave repetida con otro monto, así que con otro monto el id es nuevo.
  */
-export function armChargeAttempt(input: { brand: string; amount: number; resend?: ChargeAttempt | null }): ChargeAttempt {
+export function armChargeAttempt(input: { amount: number; resend?: ChargeAttempt | null }): ChargeAttempt {
   const previous = input.resend;
   const attempt: ChargeAttempt =
-    previous && Math.abs(previous.amount - input.amount) < 0.005 && previous.brand === input.brand
+    previous && Math.abs(previous.amount - input.amount) < 0.005
       ? previous
-      : { id: newAttemptId(), brand: input.brand, amount: input.amount, sent: false };
+      : { id: newAttemptId(), amount: input.amount, sent: false };
   armed = attempt;
   return attempt;
 }
@@ -152,21 +161,29 @@ export function resetChargeAttemptState(): void {
 
 export function chargeStatusUrl(attempt: ChargeAttempt): string {
   const base = (attempt.apiBase || GAFAPAY_CHARGE_STATUS.defaultApiUrl).replace(/\/+$/, "");
-  const params = new URLSearchParams({
-    [GAFAPAY_CHARGE_STATUS.brandParam]: attempt.brand,
-    [GAFAPAY_CHARGE_STATUS.attemptField]: attempt.id,
-  });
+  const params = new URLSearchParams({ [GAFAPAY_CHARGE_STATUS.attemptField]: attempt.id });
   return base + "/api/" + GAFAPAY_CHARGE_STATUS.statusRoute + "?" + params.toString();
 }
 
 class UnsupportedStatus extends Error {}
+class RateLimited extends Error {
+  constructor(readonly retryAfterMs: number) {
+    super("charge-status 429");
+  }
+}
 
 /** Una consulta. Lanza UnsupportedStatus si no hay endpoint; cualquier otro throw es transitorio. */
 export async function fetchChargeStatus(attempt: ChargeAttempt, fetcher: typeof fetch = fetch): Promise<ChargeStatus> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (attempt.authorization) headers.Authorization = attempt.authorization;
-  const response = await fetcher(chargeStatusUrl(attempt), { method: "GET", headers });
-  if ([400, 401, 403, 404, 405, 501].includes(response.status)) throw new UnsupportedStatus(String(response.status));
+  // Sin credentials: la respuesta CORS de GafaPay no trae Allow-Credentials.
+  const response = await fetcher(chargeStatusUrl(attempt), { method: "GET", headers, credentials: "omit" });
+  if (response.status === 429) {
+    const seconds = Number(response.headers?.get?.("Retry-After"));
+    throw new RateLimited(Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0);
+  }
+  // 400/401/403/404/405/422/501: ERROR-01/02/10/12 o sin endpoint. Lo decide el historial.
+  if ([400, 401, 403, 404, 405, 422, 501].includes(response.status)) throw new UnsupportedStatus(String(response.status));
   if (!response.ok) throw new Error("charge-status " + response.status);
   let data: unknown;
   try {
@@ -174,6 +191,7 @@ export async function fetchChargeStatus(attempt: ChargeAttempt, fetcher: typeof 
   } catch {
     throw new UnsupportedStatus("not-json");
   }
+  // Raíz (contrato final); también se acepta envuelto en { data } por si GafaPay lo cambia.
   const raw = (data && typeof data === "object" && "data" in (data as object) && !("status" in (data as object))
     ? (data as { data: unknown }).data
     : data) as Record<string, unknown> | null;
@@ -194,8 +212,16 @@ export async function pollChargeStatus(
   if (!attempt.sent) return { kind: "unknown", reason: "not-sent" };
   const poll = options.poll ?? CHARGE_STATUS_POLL;
   const fetcher = options.fetcher ?? ((input: RequestInfo | URL, init?: RequestInit) => window.fetch(input, init));
+  const budgetMs = poll.attempts * poll.intervalMs;
+  let waitedMs = 0;
+  let delayMs = poll.intervalMs;
   for (let round = 0; round < poll.attempts; round += 1) {
-    if (round > 0) await new Promise((resolve) => setTimeout(resolve, poll.intervalMs));
+    if (round > 0) {
+      waitedMs += delayMs;
+      if (waitedMs > budgetMs) break;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+    delayMs = poll.intervalMs;
     try {
       const result = await fetchChargeStatus(attempt, fetcher);
       if (result.status === "charged") {
@@ -204,6 +230,9 @@ export async function pollChargeStatus(
       if (result.status === "not_charged") return { kind: "not_charged" };
     } catch (error) {
       if (error instanceof UnsupportedStatus) return { kind: "unknown", reason: "unsupported" };
+      if (error instanceof RateLimited) {
+        delayMs = Math.min(Math.max(poll.intervalMs * 2, error.retryAfterMs), Math.max(poll.intervalMs * 2, RATE_LIMIT_MAX_WAIT_MS));
+      }
     }
   }
   return { kind: "unknown", reason: "exhausted" };

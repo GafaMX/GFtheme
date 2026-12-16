@@ -567,18 +567,35 @@ export function CheckoutModal({
           setChargeFailure(paymentErrorText(message) + " " + creditCopy.noChargeMade);
           return true;
         }
+        if (status.kind === "charged") {
+          // GafaPay confirmed the charge, but the success callback (with the payment data for
+          // /reservate) never arrived. 1) A paid purchase may already be in the history.
+          outcome = await attempt.recover(part);
+          if (outcome === "confirmed") return true;
+          // 2) Register the Buq purchase ourselves with the charge id, once. A purchase part
+          // other than "purchase" (membership + enrollment fee) and memberships that expect a
+          // subscription are not recreated by GafaPay's recovery, so they keep the notice.
+          const subscriptionExpected = membershipPurchase && autoRenew;
+          if (outcome !== "registered-part" && part === "purchase" && !subscriptionExpected && status.chargeId) {
+            if (message) console.warn("[gafa-sdk] GafaPay cobró (" + status.chargeId + ") sin confirmación al checkout; se registra la compra: " + message);
+            chargedRef.current = true;
+            setChargeHold(true);
+            // completePurchase claims the attempt synchronously; sentPaymentDataRef blocks a second /reservate.
+            attempt.settlementStarted = false;
+            await completePurchase(status.chargeId);
+            return true;
+          }
+          const reference = purchaseDiagnosticReference(attempt, part);
+          if (message) console.warn("[gafa-sdk] GafaPay cobró (" + (status.chargeId ?? "sin charge_id") + ") pero la compra no se pudo registrar sola: " + message);
+          chargedRef.current = true;
+          setPendingPurchase({ part, reference, charged: true, error: recoveryFact(outcome) });
+          reportCheckoutChargedNotRegistered(reference, part);
+          return true;
+        }
         for (let poll = 0; poll < GATEWAY_ERROR_POLL.attempts && outcome !== "registered-part"; poll += 1) {
           await new Promise((resolve) => window.setTimeout(resolve, GATEWAY_ERROR_POLL.intervalMs));
           outcome = await attempt.recover(part);
           if (outcome === "confirmed") return true;
-        }
-        if (status.kind === "charged") {
-          // Charged but the purchase is not in the history: never invite another payment.
-          const reference = purchaseDiagnosticReference(attempt, part);
-          if (message) console.warn("[gafa-sdk] GafaPay cobró (" + (status.chargeId ?? "sin charge_id") + ") pero la compra no está registrada: " + message);
-          setPendingPurchase({ part, reference, charged: true, error: recoveryFact(outcome) });
-          reportCheckoutChargedNotRegistered(reference, part);
-          return true;
         }
       }
       if (message) console.warn("[gafa-sdk] Error de GafaPay sin confirmar: " + message);
@@ -2273,7 +2290,6 @@ export function CheckoutModal({
     if (!fresh && attempt.charge && armedChargeAttempt() === attempt.charge) return;
     disarmChargeAttempt(attempt.charge);
     attempt.charge = armChargeAttempt({
-      brand: brandSlug,
       amount: splitEnrollment ? membershipExpectedTotal : total,
     });
   }
