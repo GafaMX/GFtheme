@@ -422,8 +422,10 @@ describe("CheckoutModal matrícula", () => {
     expect(fee.paymentData).toBeUndefined();
     expect(fee).not.toHaveProperty("purchaseAttemptReference");
     expect(chargeEnrollmentFee).not.toHaveBeenCalled();
-    const warning = screen.getByText(/No pudimos confirmar tu compra\. Revisa tu historial de compras o contacta al estudio antes de intentarlo de nuevo\./);
-    expect(warning).toBeTruthy();
+    const warning = document.querySelector(".gafa-checkout-purchase-notice [role='status']");
+    expect(warning?.textContent).toMatch(/^Lost enrollment registration response\.$/);
+    expect(document.body.textContent).not.toContain("No pudimos confirmar tu compra");
+    expect(document.body.textContent).not.toContain("sin decir la causa");
     expect(document.querySelector(".gafa-checkout-purchase-notice__reference strong")?.textContent)
       .toMatch(/^[0-9a-f]{8}$/);
     fireEvent.click(check);
@@ -439,11 +441,16 @@ describe("CheckoutModal matrícula", () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: "Usar mi crédito en tienda" }));
     fireEvent.click(await screen.findByRole("button", { name: /pagar 95[.,]00€/i }));
     const check = await screen.findByRole("button", { name: "Revisar compra" });
-    expect(screen.getByText(/No pudimos confirmar tu compra/)).toBeTruthy();
+    const notice = () => document.querySelector(".gafa-checkout-purchase-notice [role='status']")?.textContent ?? "";
+    expect(notice()).toMatch(/^Gateway response lost\.$/);
+    expect(document.body.textContent).not.toContain("No pudimos confirmar tu compra");
     expect(screen.getByRole("button", { name: "Copiar" })).toBeTruthy();
     expect(history).toHaveBeenCalledTimes(3);
     fireEvent.click(check);
     await waitFor(() => expect(history).toHaveBeenCalledTimes(4));
+    // Revisar compra conserva el error real, no vuelve a un aviso genérico.
+    expect(notice()).toMatch(/^Gateway response lost\.$/);
+    expect(document.body.textContent).not.toContain("No pudimos confirmar tu compra");
     expect(chargeEnrollmentFee).toHaveBeenCalledOnce();
     expect(client.reservatePurchase).toHaveBeenCalledOnce();
   });

@@ -18,6 +18,8 @@
  * marca (mismo contrato que usa el fancy v1).
  */
 
+import { installChargeAttemptFetch } from "./gafaPayChargeStatus";
+
 export type GafaPayLineItem = {
   name: string;
   unitPrice: number;
@@ -385,6 +387,8 @@ export function loadGafaPay(credentials: GafaPayCredentials): Promise<Runtime> {
   if (runtimePromise) return runtimePromise;
 
   runtimePromise = (async () => {
+    // Antes de evaluar frontpay: su fetch se queda con el window.fetch de ese momento.
+    installChargeAttemptFetch();
     // La pagina del socio puede traer GafaPay ya cargado (theme legacy):
     // cargarlo otra vez duplicaria el script y su estado.
     const alreadyLoaded = Boolean(window.GafaPayElements);

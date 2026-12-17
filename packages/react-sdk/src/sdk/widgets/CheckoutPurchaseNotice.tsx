@@ -7,6 +7,7 @@ import type { storeCreditCopy } from "../cart/storeCredit";
 export function CheckoutPurchaseNotice({
   reference,
   charged,
+  error,
   copy,
   client,
   brandSlug,
@@ -14,6 +15,8 @@ export function CheckoutPurchaseNotice({
 }: {
   reference: string;
   charged: boolean;
+  /** Error claro de lo que pasó (el que ve el cliente cuando no se cobró). */
+  error?: string;
   copy: ReturnType<typeof storeCreditCopy>;
   client?: GafaClient;
   brandSlug?: string;
@@ -56,7 +59,11 @@ export function CheckoutPurchaseNotice({
     <div className="gafa-sdk-state gafa-sdk-state--error gafa-checkout-purchase-notice">
       <div role="status">
         {charged ? <strong>{copy.alreadyCharged}</strong> : null}
-        <p>{charged ? copy.chargedNotRegistered : copy.pendingPurchase}</p>
+        {charged ? (
+          <p>{copy.chargedNotRegistered}</p>
+        ) : (
+          <p>{error}</p>
+        )}
       </div>
       <div className="gafa-checkout-purchase-notice__reference">
         <span>{copy.reference} <strong>{reference.slice(0, 8)}</strong></span>

@@ -57,6 +57,64 @@ export function humanizeCheckoutError(raw?: string | null): string {
   return "No pudimos completar el pago. Inténtalo de nuevo.";
 }
 
+const GENERIC_PAYMENT_ERROR = "No pudimos completar el pago. Inténtalo de nuevo.";
+const RETRY_INVITE = /\b(int[eé]ntalo|intenta|intentar|prueba con|reint[eé]nta|vuelve a intentar|recarga|revisa (tu|tus) (historial|compras))\b/i;
+
+/** Quita las frases que invitan a reintentar o a revisar el historial: el checkout lo lee por su cuenta. */
+function dropRetryInvites(text: string): string {
+  const sentences = text.match(/[^.!?]+[.!?]*/g)?.map((part) => part.trim()).filter(Boolean) ?? [];
+  const kept = sentences.filter((sentence) => !RETRY_INVITE.test(sentence));
+  return kept.length ? kept.join(" ") : text;
+}
+
+/**
+ * Texto de un error de pago para el aviso del checkout (sin reintento).
+ * - Causa conocida (conexión, tiempo de espera, página de error, error interno,
+ *   rechazo, ERROR-xx con texto): la dice en español claro.
+ * - Cualquier otro mensaje que llegó de la pasarela: lo muestra tal cual.
+ * - Sin mensaje: usa fallback, el hecho concreto del camino que falló.
+ * Nunca inventa una causa que el error no trae.
+ */
+/** Textos del aviso que siguen el idioma del checkout (storeCreditCopy). Sin copy: español. */
+export type PaymentErrorCopy = { processorInternalError?: string };
+
+export function paymentErrorText(raw?: string | null, fallback = "El pago no se completó.", copy?: PaymentErrorCopy): string {
+  const text = String(raw ?? "")
+    .replace(/\s+/g, " ")
+    .replace(/^ocurri[oó] un error al completar el pago( con \w+)?\.?\s*/i, "")
+    .trim();
+  if (!text) return fallback;
+  const code = /\b(ERROR-\d+)\b/i.exec(text)?.[1]?.toUpperCase();
+  const withCode = (sentence: string) => (code && !sentence.includes(code) ? sentence.replace(/\.$/, "") + " (" + code + ")." : sentence);
+
+  if (/failed to fetch|networkerror|network error|load failed|err_internet|err_network|sin conexi[oó]n/i.test(text)) {
+    return "Se cortó la conexión con el procesador de pago antes de recibir su respuesta.";
+  }
+  if (/time ?out|timed out|tiempo de espera|gateway time/i.test(text)) {
+    return "El procesador de pago tardó demasiado en responder.";
+  }
+  if (/unexpected token|not valid json|<html|<!doctype|bad gateway|service unavailable|internal server error/i.test(text)) {
+    return "El procesador de pago respondió con una página de error en lugar del resultado del cobro.";
+  }
+  if (/sqlstate|connection refused|database|base de datos/i.test(text)) {
+    return withCode("El procesador de pago tuvo un error interno al guardar el cobro.");
+  }
+  // 500 genérico de GafaPay ("Falla inesperada. Intente luego. <excepción PHP>"): nunca se muestra el detalle técnico.
+  if (/falla inesperada|must be of type|stack trace|\.php\b/i.test(text)) {
+    return withCode(copy?.processorInternalError ?? "El procesador de pago tuvo un error interno.");
+  }
+
+  const human = humanizeCheckoutError(text);
+  if (human !== GENERIC_PAYMENT_ERROR) {
+    const sentence = dropRetryInvites(human);
+    return withCode(/[.!?]$/.test(sentence) ? sentence : sentence + ".");
+  }
+  // Mensaje sin traducción conocida: se muestra el que llegó (sin el prefijo ERROR-xx).
+  const message = dropRetryInvites(text.replace(/\bERROR-\d+:\s*/gi, "").trim());
+  const clipped = message.length > 180 ? message.slice(0, 177).trimEnd() + "…" : message;
+  return withCode(/[.!?…]$/.test(clipped) ? clipped : clipped + ".");
+}
+
 /**
  * True only when the gateway error proves nothing was charged:
  * - GafaPay ERROR-01..06/08/09 are raised before the charge or on an unpaid charge.

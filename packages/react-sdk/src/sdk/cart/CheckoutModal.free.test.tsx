@@ -535,6 +535,9 @@ describe("CheckoutModal total $0 (sin tarjeta)", () => {
     fireEvent.click(cta);
     const checkPurchase = await screen.findByRole("button", { name: "Revisar compra" });
     expect(client.reservatePurchase).toHaveBeenCalledOnce();
+    expect(document.querySelector(".gafa-checkout-purchase-notice [role='status']")?.textContent)
+      .toMatch(/^Connection lost\.$/);
+    expect(document.body.textContent ?? "").not.toMatch(/No pudimos confirmar tu compra/);
     const shortReference = document.querySelector(".gafa-checkout-purchase-notice__reference strong")?.textContent;
     expect(shortReference).toMatch(/^[0-9a-f]{8}$/);
     expect(vi.mocked(client.reservatePurchase!).mock.calls[0][0]).not.toHaveProperty("purchaseAttemptReference");
