@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHttpGafaClient } from "./httpGafaClient";
-import { clearStoredToken, writeStoredToken } from "./tokenStorage";
+import { clearStoredToken, readStoredToken, writeStoredToken } from "./tokenStorage";
 
 function jsonResponse(body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -17,6 +17,19 @@ describe("getProfile turnstile_card_no", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     clearStoredToken();
+  });
+
+  it.each([false, true])("clears a 401 only if the request token is still current (new token: %s)", async (changed) => {
+    writeStoredToken("old");
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      expect(new Headers(init.headers).get("Authorization")).toBe("Bearer old");
+      if (changed) writeStoredToken("new");
+      return Response.json({ message: "Unauthenticated." }, { status: 401 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await client().getProfile()).toBeNull();
+    expect(readStoredToken()).toBe(changed ? "new" : null);
   });
 
   it("lee turnstile_card_no de GET /api/me sin calcularlo", async () => {

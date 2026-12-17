@@ -215,7 +215,7 @@ export function createMockGafaClient(): GafaClient {
       writeStoredToken("demo-token");
       return { access_token: "demo-token" };
     },
-    logout: () => clearStoredToken(),
+    logout: async () => clearStoredToken(),
     register: async () => ({ url: undefined }),
     requestPasswordReset: async () => undefined,
     resetPassword: async () => undefined,

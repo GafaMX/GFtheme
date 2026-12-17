@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { waitFor } from "@testing-library/react";
-import { bootGafaSdk, bootGafaSdkFromDom, startEmbedWhenReady, type EmbedHostWindow } from "./embed";
+import { act, fireEvent, waitFor, within } from "@testing-library/react";
+import { bootGafaSdk, bootGafaSdkFromDom, bootGafaSdkFromDomWithRemote, startEmbedWhenReady, type EmbedHostWindow } from "./embed";
 import { parseGafaSdkConfig } from "./config";
+import { clearPasswordResetLink } from "./auth/passwordResetLink";
 import { useCartStore } from "./cart/cartStore";
+import { captureCheckoutDeepLink } from "./cart/checkoutDeepLink";
+import { createMockGafaClient } from "./client/gafaClient";
+import { clearStoredToken, writeStoredToken } from "./client/tokenStorage";
 
 const OPTIONS_JSON = JSON.stringify({
   GAFA_FIT_URL: "https://example.gafa.fit",
@@ -28,7 +32,7 @@ describe("embed drop-in", () => {
     document.documentElement.removeAttribute("data-gf-autoscan");
     document.body.innerHTML = "";
     window.history.replaceState(null, "", "/");
-    sessionStorage.removeItem("gafa-sdk-password-reset-link");
+    clearPasswordResetLink();
   });
 
   it("exige data-gf-options, igual que el theme v1", () => {
@@ -50,6 +54,88 @@ describe("embed drop-in", () => {
       ).toBeGreaterThan(0);
     });
   });
+
+  it("updates the browser notice without replacing mounted roots on re-boot", async () => {
+    const storage = vi.spyOn(window, "localStorage", "get").mockReturnValue(null as unknown as Storage);
+    try {
+      const calendar = document.body.appendChild(document.createElement("div"));
+      const config = parseGafaSdkConfig({ companyId: 80, analyticsEnabled: false });
+      const runtime = { useMockClient: true };
+      let sdk: ReturnType<typeof bootGafaSdk>;
+      await act(async () => {
+        sdk = bootGafaSdk({ ...config, disableOpenInBrowserBanner: false }, document, window, runtime);
+        sdk.mountCalendar(calendar);
+      });
+      const mounted = calendar.firstElementChild;
+      expect(mounted).not.toBeNull();
+      let rebooted: ReturnType<typeof bootGafaSdk>;
+      act(() => {
+        rebooted = bootGafaSdk({ ...config, disableOpenInBrowserBanner: true }, document, window, runtime);
+      });
+      expect(calendar.firstElementChild).toBe(mounted);
+      expect(rebooted!).toBe(sdk!);
+      expect(sdk!.config.disableOpenInBrowserBanner).toBe(true);
+      expect(document.querySelector('[data-gafa-browser-banner="sdk"]')).toBeNull();
+
+      act(() => {
+        expect(bootGafaSdk({ ...config, disableOpenInBrowserBanner: false }, document, window, runtime)).toBe(sdk!);
+      });
+      expect(calendar.firstElementChild).toBe(mounted);
+      expect(document.querySelector('[data-gafa-browser-banner="sdk"]')).not.toBeNull();
+    } finally {
+      storage.mockRestore();
+    }
+  });
+
+  it("removes local auth and analytics listeners when the company changes", () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: [] })));
+    const added = vi.spyOn(window, "addEventListener");
+    const removed = vi.spyOn(window, "removeEventListener");
+    const first = bootGafaSdk(parseGafaSdkConfig({ companyId: 1, analyticsEnabled: true }));
+    try {
+      const subscriptions = added.mock.calls.filter(([type]) =>
+        ["gafa-sdk:auth-changed", "pagehide", "visibilitychange"].includes(type));
+      expect(subscriptions.map(([type]) => type)).toEqual(expect.arrayContaining(["gafa-sdk:auth-changed", "pagehide", "visibilitychange"]));
+      expect(added.mock.calls.some(([type]) => type === "storage")).toBe(false);
+      const next = bootGafaSdk(parseGafaSdkConfig({ companyId: 2, analyticsEnabled: true }));
+      expect(next).not.toBe(first);
+      for (const [type, listener] of subscriptions) {
+        expect(removed.mock.calls.some(([removedType, removedListener]) =>
+          type === removedType && listener === removedListener)).toBe(true);
+      }
+    } finally {
+      added.mockRestore();
+      removed.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reports an embed mount failure to the loader", () => {
+    const listener = vi.fn();
+    window.addEventListener("gafa-sdk:mount-error", listener, { once: true });
+    const config = parseGafaSdkConfig({ companyId: 80 });
+    try {
+      expect(() => bootGafaSdk({ ...config, companyId: NaN })).toThrow();
+      expect(listener).toHaveBeenCalledOnce();
+    } finally {
+      window.removeEventListener("gafa-sdk:mount-error", listener);
+    }
+  });
+
+  it.each([bootGafaSdkFromDom, bootGafaSdkFromDomWithRemote])(
+    "%s reports invalid options JSON to the loader",
+    async (boot) => {
+      document.body.innerHTML = '<script data-gf-options type="application/json">{</script>';
+      const listener = vi.fn();
+      window.addEventListener("gafa-sdk:mount-error", listener, { once: true });
+      try {
+        await expect(Promise.resolve().then(() => boot())).rejects.toThrow(SyntaxError);
+        expect(listener).toHaveBeenCalledOnce();
+      } finally {
+        window.removeEventListener("gafa-sdk:mount-error", listener);
+      }
+    },
+  );
 
   it("startEmbedWhenReady arranca enseguida si el DOM ya está listo", () => {
     mountHost();
@@ -450,6 +536,86 @@ describe("embed: link directo al checkout", () => {
     expect(events).toEqual([]);
   });
 
+  it("ignora el enlace mientras el checkout está abierto y conserva el parámetro", async () => {
+    mountHost();
+    const sdk = bootGafaSdkFromDom(document, window, { useMockClient: true });
+    const { close } = sdk.openCheckout();
+    await waitFor(() => expect(document.querySelector(".gafa-checkout-overlay")).toBeTruthy());
+    const overlay = document.querySelector(".gafa-checkout-overlay");
+    const opens = vi.fn();
+    sdk.on("buq:checkout:opening", opens);
+    window.history.replaceState(null, "", "/?paquete=1");
+    captureCheckoutDeepLink();
+
+    expect(bootGafaSdkFromDom(document, window, { useMockClient: true })).toBe(sdk);
+    expect(document.querySelector(".gafa-checkout-overlay")).toBe(overlay);
+    expect(window.location.search).toBe("?paquete=1");
+    await act(async () => { close(); });
+    expect(opens).not.toHaveBeenCalled();
+    expect(window.location.search).toBe("?paquete=1");
+    window.history.replaceState(null, "", "/");
+    bootGafaSdkFromDom(document, window, { useMockClient: true });
+    expect(opens).not.toHaveBeenCalled();
+  });
+
+  it("conserva la reserva y el checkout del calendario al rearrancar con un enlace de compra", async () => {
+    const mock = createMockGafaClient();
+    const runtime = {
+      client: {
+        ...mock,
+        async listMeetings() {
+          const [meeting] = await mock.listMeetings();
+          return [{ ...meeting, startsAt: new Date(Date.now() + 86_400_000).toISOString(), hasSeatMap: false }];
+        },
+        async getReservationContext(request: Parameters<NonNullable<typeof mock.getReservationContext>>[0]) {
+          return { ...await mock.getReservationContext!(request), seatMap: null, paymentOptions: [] };
+        },
+      },
+    };
+    mountHost();
+    const root = document.body.appendChild(document.createElement("div"));
+    writeStoredToken("calendar-session");
+    try {
+      const sdk = bootGafaSdkFromDom(document, window, runtime);
+      const mounted = sdk.mountCalendar(root, { view: "week" });
+      const meeting = await waitFor(() => {
+        const button = root.querySelector<HTMLButtonElement>("button.gafa-meeting-card:not(:disabled)");
+        expect(button).not.toBeNull();
+        return button!;
+      });
+      useCartStore.getState().addItem({
+        id: 1, type: "combo", name: "Clase", price: 10, priceLabel: "$10", brandSlug: "demo-studio",
+      });
+      const lines = useCartStore.getState().lines;
+      const opens = vi.fn();
+      sdk.on("buq:checkout:opening", opens);
+      fireEvent.click(meeting);
+      const reserve = document.querySelector<HTMLElement>(".gafa-reservation-overlay")!;
+      expect(reserve).not.toBeNull();
+      window.history.replaceState(null, "", "/?paquete=1");
+      expect(bootGafaSdkFromDom(document, window, runtime)).toBe(sdk);
+      expect(document.querySelector(".gafa-reservation-overlay")).toBe(reserve);
+      expect(useCartStore.getState().lines).toBe(lines);
+
+      fireEvent.click(await within(reserve).findByRole("button", { name: "Comprar y reservar" }));
+      const checkout = await waitFor(() => {
+        const modal = document.querySelector(".gafa-checkout-overlay");
+        expect(modal).not.toBeNull();
+        return modal;
+      });
+      const checkoutLines = useCartStore.getState().lines;
+      expect(bootGafaSdkFromDom(document, window, runtime)).toBe(sdk);
+      expect(document.querySelector(".gafa-checkout-overlay")).toBe(checkout);
+      expect(useCartStore.getState().lines).toBe(checkoutLines);
+      expect(window.location.search).toBe("?paquete=1");
+      expect(opens).not.toHaveBeenCalled();
+      act(() => mounted.unmount());
+      expect(sdk.isCheckoutOpen()).toBe(false);
+    } finally {
+      clearStoredToken();
+    }
+  });
+
   it("sin param (o con un id inválido) no abre nada ni toca el carrito", () => {
     useCartStore.getState().addItem({
       id: 77,
@@ -474,6 +640,6 @@ describe("embed: link directo al checkout", () => {
     bootGafaSdkFromDom(document, window, { useMockClient: true });
     await waitFor(() => expect(document.querySelector(".gafa-account-overlay, [role='dialog']")).toBeTruthy());
     expect(document.querySelector(".gafa-checkout-overlay")).toBeNull();
-    sessionStorage.removeItem("gafa-sdk-password-reset-link");
+    clearPasswordResetLink();
   });
 });
