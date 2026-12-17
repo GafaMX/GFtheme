@@ -473,6 +473,7 @@ export function ProfileWidget({
               loadingNext={futureQuery.isLoading}
               totals={activityQuery.data}
               loadingTotals={activityQuery.isLoading}
+              errorTotals={activityQuery.isError}
               totalsUnsupported={!client?.getUserActivityTotals}
               cancelPendingId={cancelMutation.isPending ? cancelMutation.variables?.id : undefined}
               onCancel={setPendingCancel}
@@ -608,6 +609,7 @@ function OverviewPanel({
   loadingNext,
   totals,
   loadingTotals,
+  errorTotals,
   totalsUnsupported,
   cancelPendingId,
   onCancel,
@@ -627,6 +629,7 @@ function OverviewPanel({
   loadingNext: boolean;
   totals?: UserActivityTotals;
   loadingTotals: boolean;
+  errorTotals?: boolean;
   totalsUnsupported: boolean;
   cancelPendingId?: number;
   onCancel(reservation: UserReservation): void;
@@ -835,6 +838,10 @@ function OverviewPanel({
           <p className="gafa-sdk-state">Tu actividad no está disponible en este sitio.</p>
         ) : loadingTotals ? (
           <span className="gafa-skeleton gafa-acct__boot-bar" />
+        ) : errorTotals ? (
+          <p className="gafa-sdk-state gafa-sdk-state--error" role="alert">
+            No pudimos cargar tus números en este momento. Intenta de nuevo en unos minutos.
+          </p>
         ) : totals ? (
           <>
             <div className="gafa-acct-stats">
