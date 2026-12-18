@@ -257,15 +257,44 @@ type RawPurchase = {
   paymentType?: string | null;
 };
 
+type RawUserTotalsFavoriteItem = string | { name?: string; job?: string; label?: string };
+
 type RawUserTotals = {
-  reservations_without_cancelled_count?: number;
-  attended_count?: number;
-  no_show_count?: number;
-  cancelled_count?: number;
-  attended_minutes?: number;
-  favorite_staff?: Array<string | { name?: string; job?: string }>;
-  favorite_schedules?: Array<string | { name?: string; label?: string }>;
+  reservations_without_cancelled_count?: number | string | null;
+  attended_count?: number | string | null;
+  no_show_count?: number | string | null;
+  reservations_cancelled_count?: number | string | null;
+  cancelled_count?: number | string | null;
+  time_sum?: number | string | null;
+  attended_minutes?: number | string | null;
+  favorite_staff?: string | RawUserTotalsFavoriteItem[] | null;
+  favorite_time?: string | RawUserTotalsFavoriteItem[] | null;
+  favorite_schedules?: string | RawUserTotalsFavoriteItem[] | null;
 };
+
+function parseTotalsFavorites(
+  value: string | RawUserTotalsFavoriteItem[] | null | undefined,
+  mode: "staff" | "schedule",
+): string[] {
+  if (!value) return [];
+  if (typeof value === "string") {
+    return value
+      .split(/,|<br\s*\/?>/i)
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => {
+        if (typeof item === "string") return item.trim();
+        if (!item || typeof item !== "object") return "";
+        const text = mode === "staff" ? item.job || item.name || "" : item.label || item.name || "";
+        return String(text).trim();
+      })
+      .filter(Boolean);
+  }
+  return [];
+}
 
 type RawCustomFieldGroup = {
   id: number;
@@ -1538,22 +1567,30 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         };
       }
 
-      const raw = await apiGet<RawUserTotals>("/me/totals", { only_totals: true });
-      const staff = (raw.favorite_staff ?? []).map((item) =>
-        typeof item === "string" ? item : item.job || item.name || "",
-      );
-      const schedules = (raw.favorite_schedules ?? []).map((item) =>
-        typeof item === "string" ? item : item.label || item.name || "",
-      );
+      const raw = await apiGet<RawUserTotals | null>("/me/totals", { only_totals: true });
+      if (!raw || typeof raw !== "object") {
+        return {
+          reservedCount: 0,
+          attendedCount: 0,
+          noShowCount: 0,
+          cancelledCount: 0,
+          attendedMinutes: 0,
+          favoriteStaff: [],
+          favoriteSchedules: [],
+        };
+      }
+
+      const staff = parseTotalsFavorites(raw.favorite_staff, "staff");
+      const schedules = parseTotalsFavorites(raw.favorite_time ?? raw.favorite_schedules, "schedule");
 
       return {
-        reservedCount: raw.reservations_without_cancelled_count ?? 0,
-        attendedCount: raw.attended_count ?? 0,
-        noShowCount: raw.no_show_count ?? 0,
-        cancelledCount: raw.cancelled_count ?? 0,
-        attendedMinutes: raw.attended_minutes ?? 0,
-        favoriteStaff: staff.filter(Boolean),
-        favoriteSchedules: schedules.filter(Boolean),
+        reservedCount: Number(raw.reservations_without_cancelled_count ?? 0) || 0,
+        attendedCount: Number(raw.attended_count ?? 0) || 0,
+        noShowCount: Number(raw.no_show_count ?? 0) || 0,
+        cancelledCount: Number(raw.reservations_cancelled_count ?? raw.cancelled_count ?? 0) || 0,
+        attendedMinutes: Number(raw.time_sum ?? raw.attended_minutes ?? 0) || 0,
+        favoriteStaff: staff,
+        favoriteSchedules: schedules,
       };
     },
 
