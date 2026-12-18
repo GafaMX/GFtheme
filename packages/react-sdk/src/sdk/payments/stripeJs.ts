@@ -39,11 +39,16 @@ function loadScript(): Promise<void> {
   scriptPromise = new Promise<void>((resolve, reject) => {
     const existing = document.querySelector<HTMLScriptElement>('script[src^="' + STRIPE_JS_URL + '"]');
     const script = existing ?? document.createElement("script");
-    script.addEventListener("load", () => resolve());
-    script.addEventListener("error", () => {
-      scriptPromise = null;
-      reject(new Error("No se pudo cargar Stripe.js"));
-    });
+    script.addEventListener("load", () => resolve(), { once: true });
+    script.addEventListener(
+      "error",
+      () => {
+        scriptPromise = null;
+        if (!existing) script.remove();
+        reject(new Error("No se pudo cargar Stripe.js"));
+      },
+      { once: true },
+    );
     if (!existing) {
       script.src = STRIPE_JS_URL;
       script.async = true;

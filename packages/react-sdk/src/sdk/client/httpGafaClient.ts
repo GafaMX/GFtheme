@@ -188,7 +188,7 @@ type RawCardChangeForm = {
 };
 
 type RawCardChangeResult = {
-  card?: { brand?: string | null; last4?: string | null } | null;
+  card?: RawUserMembership["card"];
 };
 
 type RawStaff = { id?: number; name?: string; lastname?: string; job?: string | null; apodo?: string | null };
@@ -1534,9 +1534,10 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
           setup_intent_id: setupIntentId,
         }),
       );
+      const card = readMembershipCard(raw?.card);
       return {
-        cardBrand: raw?.card?.brand?.trim() || undefined,
-        last4: raw?.card?.last4?.trim() || undefined,
+        cardBrand: card?.brand,
+        last4: card?.last4,
       };
     },
 

@@ -51,3 +51,16 @@ it("rechaza una respuesta sin SetupIntent", async () => {
   const client = createHttpGafaClient({ apiBaseUrl: "https://example.test", companyId: 80 });
   await expect(client.startMembershipCardChange!({ brandSlug: "fitspin", membershipId: 9 })).rejects.toThrow();
 });
+
+it("acepta last4 numérico al confirmar el cambio de tarjeta", async () => {
+  writeStoredToken("fixture");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ card: { brand: "mastercard", last4: 4242 } })));
+  const client = createHttpGafaClient({ apiBaseUrl: "https://example.test", companyId: 80 });
+
+  const done = await client.confirmMembershipCardChange!({
+    brandSlug: "fitspin",
+    membershipId: 9,
+    setupIntentId: "seti_1",
+  });
+  expect(done).toEqual({ cardBrand: "mastercard", last4: "4242" });
+});
