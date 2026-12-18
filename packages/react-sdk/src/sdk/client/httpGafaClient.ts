@@ -32,6 +32,8 @@ import type {
   SubmitClassRatingPayload,
   UserCredit,
   UserMembership,
+  MembershipCardInfo,
+  MembershipNextPayment,
   UserProfile,
   UserPurchase,
   UserReservation,
@@ -173,6 +175,20 @@ type RawUserMembership = {
   expiration_date?: string;
   memberships_id?: number;
   membership?: { id?: number; name?: string };
+  auto_renews?: boolean | number | string | null;
+  next_payment?: { date?: unknown; amount?: unknown; currency?: unknown } | null;
+  card?: { brand?: unknown; last4?: unknown } | null;
+};
+
+type RawCardChangeForm = {
+  publishable_key?: string;
+  stripe_account?: string | null;
+  client_secret?: string;
+  setup_intent_id?: string;
+};
+
+type RawCardChangeResult = {
+  card?: RawUserMembership["card"];
 };
 
 type RawStaff = { id?: number; name?: string; lastname?: string; job?: string | null; apodo?: string | null };
@@ -377,6 +393,47 @@ function buildPurchaseFormBody(payload: InitialPurchasePayload): Record<string, 
     body.payment_data = payload.paymentData;
   }
   return body;
+}
+
+/** gafa.fit manda booleanos como true/1/"1"; cualquier otra cosa es "no". */
+function readAutoRenews(value: unknown): boolean {
+  return value === true || value === 1 || value === "1" || value === "true";
+}
+
+/**
+ * `next_payment` de gafa.fit: `{ date, amount, currency }`. Solo vale completo; si falta algo
+ * (o el monto no es numérico) es undefined y el perfil no muestra «Próximo cobro».
+ */
+export function readNextPayment(raw: RawUserMembership["next_payment"]): MembershipNextPayment | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const date = typeof raw.date === "string" ? raw.date.trim() : "";
+  const currency = typeof raw.currency === "string" ? raw.currency.trim().toUpperCase() : "";
+  const amount =
+    typeof raw.amount === "number"
+      ? raw.amount
+      : typeof raw.amount === "string" && raw.amount.trim() !== ""
+        ? Number(raw.amount)
+        : Number.NaN;
+  if (!date || !/^[A-Z]{3}$/.test(currency) || !Number.isFinite(amount) || amount < 0) return undefined;
+  return { date, amount, currency };
+}
+
+/** `card` de gafa.fit: `{ brand, last4 }`. Sin 4 dígitos no hay tarjeta que mostrar. */
+export function readMembershipCard(raw: RawUserMembership["card"]): MembershipCardInfo | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const last4 = (typeof raw.last4 === "string" || typeof raw.last4 === "number" ? String(raw.last4) : "")
+    .replace(/\D/g, "")
+    .slice(-4);
+  if (last4.length !== 4) return undefined;
+  const brand = typeof raw.brand === "string" && raw.brand.trim() ? raw.brand.trim() : undefined;
+  return { brand, last4 };
+}
+
+/** Laravel a veces envuelve en `{ data: ... }`. */
+function unwrapData<T>(payload: unknown): T | undefined {
+  if (!payload || typeof payload !== "object") return undefined;
+  const data = (payload as { data?: unknown }).data;
+  return (data && typeof data === "object" ? data : payload) as T;
 }
 
 function readNumericId(value: unknown): number | null {
@@ -1441,12 +1498,47 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
             membershipId: readNumericId(raw.memberships_id) ?? readNumericId(raw.membership?.id) ?? undefined,
             startedAt: raw.created_at,
             expiresAt: raw.expiration_date,
+            brandSlug,
+            autoRenews: readAutoRenews(raw.auto_renews),
+            nextPayment: readNextPayment(raw.next_payment),
+            card: readMembershipCard(raw.card),
           })),
         );
         const meta = laravelPageMeta(response);
         if (!meta || page >= meta.lastPage) break;
       }
       return acc;
+    },
+
+    async startMembershipCardChange({ brandSlug, membershipId }) {
+      const raw = unwrapData<RawCardChangeForm>(
+        await apiPost<unknown>(`/api/me/brand/${brandSlug}/memberships/${membershipId}/card-change`, {}),
+      );
+      const publishableKey = raw?.publishable_key?.trim();
+      const clientSecret = raw?.client_secret?.trim();
+      const setupIntentId = raw?.setup_intent_id?.trim();
+      if (!publishableKey || !clientSecret || !setupIntentId || !/^seti_/.test(setupIntentId)) {
+        throw new Error("Respuesta de cambio de tarjeta incompleta.");
+      }
+      return {
+        publishableKey,
+        stripeAccount: raw?.stripe_account?.trim() || undefined,
+        clientSecret,
+        setupIntentId,
+      };
+    },
+
+    async confirmMembershipCardChange({ brandSlug, membershipId, setupIntentId }) {
+      const raw = unwrapData<RawCardChangeResult>(
+        await apiPost<unknown>(`/api/me/brand/${brandSlug}/memberships/${membershipId}/card-change/confirm`, {
+          setup_intent_id: setupIntentId,
+        }),
+      );
+      const card = readMembershipCard(raw?.card);
+      return {
+        cardBrand: card?.brand,
+        last4: card?.last4,
+      };
     },
 
     async listUserReservations(brandSlug, when = "future") {

@@ -17,6 +17,10 @@ import { subscribeToAuthChanges } from "../client/tokenStorage";
 import { fetchLoyaltyBalance, type LoyaltyBalance } from "../analytics/loyalty";
 import { RemoteImage } from "../images/ImagesProvider";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { CardChangeDialog, CardIcon, type CardChangeClient } from "./CardChangeDialog";
+import { cardChangeCopy } from "./cardChangeCopy";
+import { membershipBillingCopy, membershipBillingView } from "./membershipBilling";
+import { parseSdkLang, type SdkLang } from "./bookedMeeting";
 import { CustomFieldInput } from "./CustomFieldInput";
 import { DateField } from "./DateField";
 import { defaultExploreClasses, defaultExplorePackages } from "../account/exploreDefaults";
@@ -50,6 +54,8 @@ export type ProfileWidgetProps = {
   initialTab?: ProfileTab;
   /** Preview / tests: within Mis clases. */
   initialClassScope?: "upcoming" | "history";
+  /** es / en / fr. Hoy solo traduce «Cambiar tarjeta» y su popup. */
+  language?: string;
 };
 
 /** Puntos en el Hub sí se pueden acumular; la card del socio se enciende después. */
@@ -113,6 +119,7 @@ export function ProfileWidget({
   onExplorePackages,
   initialTab = "overview",
   initialClassScope = "upcoming",
+  language,
 }: ProfileWidgetProps) {
   const goToClasses = onExploreClasses ?? defaultExploreClasses;
   const goToPackages = onExplorePackages ?? defaultExplorePackages;
@@ -123,6 +130,9 @@ export function ProfileWidget({
   const [menuOpen, setMenuOpen] = useState(false);
   const [qrReservation, setQrReservation] = useState<UserReservation | null>(null);
   const [pendingCancel, setPendingCancel] = useState<UserReservation | null>(null);
+  const [cardChangeFor, setCardChangeFor] = useState<(UserMembership & { brandSlug: string }) | null>(null);
+  const cardChangeClient: CardChangeClient | null =
+    client?.startMembershipCardChange && client.confirmMembershipCardChange ? (client as CardChangeClient) : null;
   const rootRef = useRef<HTMLDivElement | null>(null);
   const sideRef = useRef<HTMLElement | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -515,6 +525,9 @@ export function ProfileWidget({
               loading={creditsQuery.isLoading || membershipsQuery.isLoading}
               error={creditsQuery.isError || membershipsQuery.isError}
               onExplorePackages={goToPackages}
+              cardChangeLabel={cardChangeCopy[parseSdkLang(language)].button}
+              lang={parseSdkLang(language)}
+              onChangeCard={cardChangeClient ? setCardChangeFor : undefined}
             />
           ) : null}
 
@@ -561,6 +574,18 @@ export function ProfileWidget({
           reservation={qrReservation}
           cardNo={turnstileCardNoOf(profile)}
           onClose={() => setQrReservation(null)}
+        />
+      ) : null}
+
+      {cardChangeFor && cardChangeClient ? (
+        <CardChangeDialog
+          membership={cardChangeFor}
+          client={cardChangeClient}
+          language={language}
+          onClose={(result) => {
+            setCardChangeFor(null);
+            if (result) void queryClient.invalidateQueries({ queryKey: ["profile", "memberships"] });
+          }}
         />
       ) : null}
 
@@ -1318,6 +1343,9 @@ function BalancePanel({
   loading,
   error,
   onExplorePackages,
+  cardChangeLabel,
+  lang,
+  onChangeCard,
 }: {
   credits: UserCredit[];
   memberships: UserMembership[];
@@ -1325,6 +1353,10 @@ function BalancePanel({
   loading: boolean;
   error: boolean;
   onExplorePackages(): void;
+  cardChangeLabel: string;
+  lang: SdkLang;
+  /** Solo si el cliente sabe cambiar la tarjeta (gafa.fit con el endpoint). */
+  onChangeCard?(membership: UserMembership & { brandSlug: string }): void;
 }) {
   if (loading) return <span className="gafa-skeleton gafa-acct__boot-bar" />;
   if (error) return <p className="gafa-sdk-state gafa-sdk-state--error">No pudimos cargar esta sección.</p>;
@@ -1375,18 +1407,62 @@ function BalancePanel({
         </article>
       ))}
 
-      {memberships.map((membership) => (
-        <article className="gafa-acct-row" key={`membership-${membership.id}`}>
-          <div className="gafa-acct-row__icon">
-            <InfinityIcon />
-          </div>
-          <div className="gafa-acct-row__info">
-            <h4>{membership.name}</h4>
-            <p>{expirationLabel(membership.expiresAt)}</p>
-          </div>
-          <span className="gafa-meeting-chip">Membresía</span>
-        </article>
-      ))}
+      {memberships.map((membership) => {
+        // Solo membresías con cobro automático; disponible siempre, no solo tras un pago rechazado.
+        const brand = membership.brandSlug;
+        const canChangeCard = Boolean(onChangeCard && brand && membership.autoRenews === true);
+        const billing = membershipBillingView(membership.nextPayment, membership.card, lang);
+        const billingCopy = membershipBillingCopy[lang];
+        return (
+          <article
+            className="gafa-acct-row"
+            key={`membership-${membership.id}`}
+            data-card-change={canChangeCard ? "true" : undefined}
+          >
+            <div className="gafa-acct-row__icon">
+              <InfinityIcon />
+            </div>
+            <div className="gafa-acct-row__info">
+              <h4>{membership.name}</h4>
+              <p>{expirationLabel(membership.expiresAt)}</p>
+            </div>
+            <span className="gafa-meeting-chip">Membresía</span>
+            {billing ? (
+              <dl className="gafa-acct-row__billing" data-membership-billing>
+                {billing.nextCharge ? (
+                  <div>
+                    <dt>{billingCopy.nextCharge}</dt>
+                    <dd>
+                      <span>{billing.nextCharge.date}</span>
+                      <strong>{billing.nextCharge.amount}</strong>
+                    </dd>
+                  </div>
+                ) : null}
+                {billing.card ? (
+                  <div>
+                    <dt>{billingCopy.card}</dt>
+                    <dd>
+                      <span>{billing.card}</span>
+                    </dd>
+                  </div>
+                ) : null}
+              </dl>
+            ) : null}
+            {canChangeCard && brand ? (
+              <div className="gafa-acct-row__actions">
+                <button
+                  className="gafa-sdk-button gafa-sdk-button--secondary"
+                  type="button"
+                  onClick={() => onChangeCard?.({ ...membership, brandSlug: brand })}
+                >
+                  <CardIcon />
+                  {cardChangeLabel}
+                </button>
+              </div>
+            ) : null}
+          </article>
+        );
+      })}
 
       <article className="gafa-acct-row">
         <div className="gafa-acct-row__icon">

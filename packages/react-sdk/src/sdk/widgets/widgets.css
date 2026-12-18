@@ -5621,6 +5621,85 @@ html body .gafa-sdk.gafa-sdk.gafa-sdk .gafa-rating__comment textarea:focus-visib
   font-size: 1.55rem;
 }
 
+/* «Próximo cobro» y «Tarjeta» bajo la membresía: solo si gafa.fit manda los datos. */
+.gafa-acct-row__billing {
+  background: var(--gafa-color-surface-raised);
+  border: 1px solid var(--gafa-color-border);
+  border-radius: var(--gafa-radius-sm);
+  display: grid;
+  gap: var(--gafa-space-3);
+  grid-column: 2 / -1;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  margin: 0;
+  min-width: 0;
+  padding: var(--gafa-space-3);
+}
+
+.gafa-acct-row__billing > div {
+  min-width: 0;
+}
+
+.gafa-acct-row__billing dt {
+  --gafa-type-size: 0.74rem;
+  --gafa-fg: var(--gafa-color-muted-text);
+
+  color: var(--gafa-color-muted-text);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.gafa-acct-row__billing dd {
+  --gafa-type-size: 0.88rem;
+  --gafa-fg: var(--gafa-color-text);
+
+  color: var(--gafa-color-text);
+  display: grid;
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+  gap: 0.1rem;
+  margin: 0.2rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+.gafa-acct-row__billing dd strong {
+  font-weight: 800;
+}
+
+@media (max-width: 559px) {
+  .gafa-acct-row__billing {
+    grid-column: 1 / -1;
+  }
+}
+
+/* «Cambiar tarjeta» bajo la membresía: alineado con el nombre; en móvil, ancho completo. */
+.gafa-acct-row__actions {
+  display: flex;
+  grid-column: 2 / -1;
+  justify-content: flex-start;
+  min-width: 0;
+}
+
+.gafa-acct-row__actions .gafa-sdk-button {
+  align-items: center;
+  display: inline-flex;
+  font-size: 0.82rem;
+  gap: 0.45rem;
+  padding: 0.5rem 0.9rem;
+}
+
+@media (max-width: 559px) {
+  .gafa-acct-row__actions {
+    grid-column: 1 / -1;
+  }
+
+  .gafa-acct-row__actions .gafa-sdk-button {
+    justify-content: center;
+    width: 100%;
+  }
+}
+
 /* ----- formularios */
 
 .gafa-acct-form {
@@ -5978,6 +6057,102 @@ svg.gafa-acct-qr__image {
   background: var(--gafa-color-danger, #dc2626);
   border-color: transparent;
   color: var(--gafa-color-background);
+}
+
+/* ----- cambiar tarjeta (popup sobre Mi cuenta) */
+
+.gafa-card-change {
+  animation: gafa-pop 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  background: var(--gafa-color-surface);
+  border: 1px solid var(--gafa-color-border);
+  border-radius: var(--gafa-radius-lg);
+  box-shadow: var(--gafa-shadow-pop);
+  box-sizing: border-box;
+  display: grid;
+  gap: var(--gafa-space-3);
+  max-height: calc(100dvh - 2 * var(--gafa-space-4));
+  max-width: 440px;
+  overflow-y: auto;
+  padding: var(--gafa-space-5);
+  position: relative;
+  width: 100%;
+}
+
+.gafa-card-change__title {
+  font-size: 1.15rem;
+  margin: 0;
+  padding-right: 2.5rem;
+}
+
+.gafa-card-change__close:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.gafa-card-change__text {
+  --gafa-type-size: 0.9rem;
+  --gafa-fg: var(--gafa-color-muted-text);
+
+  color: var(--gafa-color-muted-text);
+  font-size: 0.9rem;
+  margin: 0;
+}
+
+.gafa-card-change__text strong {
+  --gafa-fg: var(--gafa-color-text);
+
+  color: var(--gafa-color-text);
+}
+
+.gafa-card-change__pay[hidden] {
+  display: none;
+}
+
+.gafa-card-change__skel {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.gafa-card-change__skel-field {
+  border-radius: var(--gafa-radius-md);
+  display: block;
+  height: 44px;
+}
+
+.gafa-card-change__skel-row {
+  display: grid;
+  gap: 0.6rem;
+  grid-template-columns: 1fr 1fr;
+}
+
+.gafa-card-change__pay[data-ready="true"] .gafa-card-change__skel {
+  display: none;
+}
+
+.gafa-card-change__note {
+  --gafa-type-size: 0.78rem;
+  --gafa-fg: var(--gafa-color-muted-text);
+
+  align-items: center;
+  color: var(--gafa-color-muted-text);
+  display: flex;
+  font-size: 0.78rem;
+  gap: 0.4rem;
+  margin: 0;
+}
+
+.gafa-card-change__actions {
+  margin-top: 0;
+}
+
+.gafa-card-change__actions[data-single="true"] {
+  grid-template-columns: 1fr;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gafa-card-change {
+    animation: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
