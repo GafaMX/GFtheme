@@ -32,6 +32,7 @@ export const HUB_REMOTE_CONFIG_KEYS = [
   "CROSS_SELL",
   "MEMBERSHIP_ENROLLMENT",
   "language",
+  "locale",
 ] as const;
 
 const SECRET_SET = new Set<string>(REMOTE_CONFIG_SECRET_KEYS);

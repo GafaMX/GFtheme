@@ -50,7 +50,7 @@ describe("el calendario pide /meetings una sola vez por sede al cargar", () => {
     sdk.mountCalendar(root, { view: "day", allowViewChange: false });
 
     await waitFor(() => {
-      expect(root.textContent).toContain("6/12 lugares");
+      expect(root.textContent).toContain("Quedan 6");
     });
     // Margen para que el prefetch de la ventana siguiente tuviera oportunidad de disparar.
     await new Promise((resolve) => setTimeout(resolve, 300));

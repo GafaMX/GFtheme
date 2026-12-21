@@ -1,5 +1,6 @@
 import type { CustomField } from "../client/types";
 import { DateField, isBirthDateField, isDateFieldType } from "./DateField";
+import { resolveFieldLanguage } from "./fieldCopy";
 
 /**
  * Campo "especial": los que cada marca configura desde gafa.fit (teléfono de
@@ -12,13 +13,20 @@ export function CustomFieldInput({
   value,
   onChange,
   error,
+  language,
+  locale,
 }: {
   field: CustomField;
   name: string;
   value: string;
   onChange(value: string): void;
   error?: string;
+  /** Idioma del SDK (es / en / fr). */
+  language?: string;
+  /** Formato regional de fechas; si falta se usa `language`. */
+  locale?: string;
 }) {
+  const { copy } = resolveFieldLanguage(language, locale);
   const labelText = `${field.name}${field.required ? " *" : ""}`;
 
   if (field.options.length > 0) {
@@ -33,7 +41,7 @@ export function CustomFieldInput({
           required={field.required}
           aria-invalid={error ? true : undefined}
         >
-          <option value="">Selecciona una opción</option>
+          <option value="">{copy.selectOption}</option>
           {field.options.map((option) => (
             <option key={option.id} value={option.id}>
               {option.name}
@@ -56,6 +64,8 @@ export function CustomFieldInput({
         error={error}
         helpText={field.helpText}
         mode={isBirthDateField(field.name, field.type) ? "birth" : "date"}
+        language={language}
+        locale={locale}
       />
     );
   }

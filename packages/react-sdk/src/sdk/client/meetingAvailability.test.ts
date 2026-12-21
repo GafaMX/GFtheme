@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Meeting } from "./types";
 import {
   availabilityFromCapacity,
-  getAvailabilityText,
+  meetingCapacity,
   isSoldOut,
   offersWaitlist,
   readWaitlistAvailable,
@@ -56,13 +56,10 @@ describe("offersWaitlist", () => {
   });
 });
 
-describe("getAvailabilityText", () => {
-  it("en clase llena dice lista de espera, no 0/13 lugares", () => {
-    expect(getAvailabilityText(meeting({ available: 0, capacity: 13 }))).toBe("Llena");
-  });
-
-  it("con cupo libre sigue mostrando el conteo", () => {
-    expect(getAvailabilityText(meeting({ available: 4, capacity: 13 }))).toBe("4/13 lugares");
+describe("meetingCapacity", () => {
+  it("lee el cupo explícito y el de los adaptadores con cantidades anidadas", () => {
+    expect(meetingCapacity(meeting({ available: 40, capacity: 40 }))).toEqual({ available: 40, capacity: 40 });
+    expect(meetingCapacity(meeting({ availability: { capacity: 40, reserved: 3 } }))).toEqual({ available: 37, capacity: 40 });
   });
 });
 

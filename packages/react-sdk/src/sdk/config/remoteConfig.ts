@@ -31,6 +31,7 @@ export const HUB_REMOTE_CONFIG_KEYS = [
   "MEMBERSHIP_ENROLLMENT",
   "membershipEnrollment",
   "language",
+  "locale",
   "apiBaseUrl",
   "companyId",
   "publicClientId",

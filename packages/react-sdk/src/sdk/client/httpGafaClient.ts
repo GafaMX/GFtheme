@@ -1045,7 +1045,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
   }
 
   function formatCatalogPrice(amount: number | undefined, currencyRaw: unknown): string | undefined {
-    return formatCatalogAmount(amount, currencyRaw);
+    return formatCatalogAmount(amount, currencyRaw, config.locale);
   }
 
   function normalizeCatalogItem(
@@ -1970,6 +1970,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
 
       const paymentRaw = parseJsonBlock<RawPaymentType[]>(readFancyBlock(doc, "payment_types")) ?? [];
       const currencyRaw = parseJsonBlock<RawCurrency>(readFancyBlock(doc, "currency"));
+      const formCurrency = resolveMoneyCurrency(currencyRaw);
 
       // combosSelection / membershipSelection: SOLO lo que aplica a esta clase
       // (o el catalogo de la sede si no hay meeting). Es la misma fuente que
@@ -2028,12 +2029,7 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
         brandSlug: payload.brandSlug,
         locationSlug: payload.locationSlug,
         meetingId: payload.meetingId != null ? Number(payload.meetingId) : undefined,
-        currency:
-          resolveMoneyCurrency(currencyRaw) ?? {
-            prefix: currencyRaw?.prefijo ?? "$",
-            suffix: currencyRaw?.sufijo ?? currencyRaw?.code3 ?? "MXN",
-            code: currencyRaw?.code3 ?? "MXN",
-          },
+        currency: formCurrency?.code ? formCurrency : brand?.currency ?? formCurrency ?? { prefix: "", suffix: "", code: "" },
         paymentMethods,
         termsConditionsLink: brand?.termsConditionsLink ?? null,
         gafapayClientId: fancyGafaPay?.clientId ?? brand?.gafapayClientId ?? null,
