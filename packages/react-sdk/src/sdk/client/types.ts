@@ -112,7 +112,7 @@ export type CatalogItem = {
   expirationDays?: number;
   hasDiscount?: boolean;
   credits?: number;
-  /** Membresia / paquete suscribible (pago recurrente). */
+  /** Membresía con pago recurrente. Solo true si Buq manda 1/"1"/true. */
   subscribable?: boolean;
   /**
    * Máximo de unidades que el usuario puede tener en total

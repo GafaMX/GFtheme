@@ -51,6 +51,7 @@ import { partitionGafaFitCart } from "../cart/gafaFitCart";
 import { formatCatalogAmount, resolveMoneyCurrency } from "../cart/money";
 import { roundMoney } from "../cart/storeCredit";
 import { purchaseAmountCap } from "../cart/purchaseCap";
+import { isSubscribableFlag } from "../cart/membershipPayOptions";
 import { toFormBody } from "./formBody";
 import {
   clearStoredToken,
@@ -117,7 +118,7 @@ type RawCatalogItem = {
   has_discount?: boolean;
   expiration_days?: number | null;
   credits?: number | null;
-  subscribable?: boolean | number | null;
+  subscribable?: boolean | number | string | null;
   hide_in_front?: boolean | number | null;
   reservations_min?: number | string | null;
   reservations_max?: number | string | null;
@@ -1112,7 +1113,8 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
       expirationDays: raw.expiration_days ?? undefined,
       hasDiscount: Boolean(raw.has_discount),
       credits: raw.credits ?? undefined,
-      subscribable: Boolean(raw.subscribable),
+      // `"0"` es truthy en JS; solo 1/"1"/true cuentan como recurrentes.
+      subscribable: isSubscribableFlag(raw.subscribable),
       reservationsMax: purchaseAmountCap({ raw: raw as unknown as Record<string, unknown> }),
       ctaLabel: "Agregar",
       // El JSON íntegro: v1 manda el combo entero en el cart de

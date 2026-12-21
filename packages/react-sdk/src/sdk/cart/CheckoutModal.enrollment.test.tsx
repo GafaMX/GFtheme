@@ -24,7 +24,7 @@ const silver: CatalogItem = {
   priceFinal: 85,
   expirationDays: 30,
   subscribable: true,
-  raw: { id: 1271, expiration_days: 30 },
+  raw: { id: 1271, expiration_days: 30, subscribable: 1 },
 };
 
 const matricula: CatalogItem = {
@@ -43,7 +43,8 @@ const founder: CatalogItem = {
   price: 85,
   priceFinal: 85,
   expirationDays: 30,
-  raw: { id: 1203, expiration_days: 30 },
+  subscribable: true,
+  raw: { id: 1203, expiration_days: 30, subscribable: 1 },
 };
 
 const bono: CatalogItem = {
@@ -64,7 +65,7 @@ const silverLine: CartLine = {
   amount: 1,
   brandSlug: "the-base",
   locationSlug: "pozuelo",
-  raw: { expiration_days: 30 },
+  raw: { expiration_days: 30, subscribable: 1 },
 };
 
 function mockClient(overrides: Partial<GafaClient> = {}, storeCreditBalance = 0): GafaClient {
