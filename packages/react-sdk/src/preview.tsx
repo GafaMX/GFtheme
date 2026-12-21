@@ -22,6 +22,7 @@ const inDays = (days: number, hour = 7) => {
 
 const isEmptyMode = new URLSearchParams(window.location.search).get("empty") === "1";
 const isGuestMode = new URLSearchParams(window.location.search).get("guest") === "1";
+const isStoreCreditCheckout = new URLSearchParams(window.location.search).get("checkout") === "credit";
 
 // Mutables a proposito: cancelar/salir de lista de espera modifica estos
 // arrays de verdad, para que el preview se comporte como el SDK real en vez
@@ -280,7 +281,8 @@ const client = {
     paymentMethods: [{ id: 3, name: "Tarjeta", slug: "stripe" }],
     giftCardsEnabled: true,
     discountCodesEnabled: true,
-    canRedeemStoreCredit: false,
+    canRedeemStoreCredit: isStoreCreditCheckout,
+    storeCreditBalance: isStoreCreditCheckout ? 1500 : 0,
     combos: [],
     memberships: [],
     products: [
@@ -311,6 +313,7 @@ const client = {
     return { valid: code.length > 2, code, discountAmount: 50, label: "Promo demo" };
   },
   reservatePurchase: async () => ({ purchaseId: 88 }),
+  previewPurchase: async () => undefined,
 } as unknown as GafaClient;
 
 /** El preview no carga reCAPTCHA de Google: el default del SDK ya cubre prod. */
@@ -433,7 +436,8 @@ function Preview() {
               brandSlug="fitspin"
               locationSlug="lomas"
               locationName="Lomas"
-              skipCatalog={checkoutMode === "pay"}
+              skipCatalog={checkoutMode === "pay" || isStoreCreditCheckout}
+              mockPay={isStoreCreditCheckout || undefined}
               onClose={() => setCheckoutOpen(false)}
             />
           ) : null}
@@ -449,5 +453,5 @@ const isMatriculaPreview =
   new URLSearchParams(window.location.search).get("brand") === "the-base";
 
 createRoot(document.getElementById("app")!).render(
-  isMatriculaPreview ? <TheBaseMatriculaPreview /> : <Preview />,
+  isMatriculaPreview && !isStoreCreditCheckout ? <TheBaseMatriculaPreview /> : <Preview />,
 );
