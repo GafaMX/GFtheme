@@ -1,5 +1,3 @@
-import type { CartLine } from "./cartStore";
-
 export type MembershipPayToggles = {
   saveCard: boolean;
   autoRenew: boolean;
@@ -61,15 +59,39 @@ export function readShowMembershipOptions(
   }
 }
 
-export function cartHasMembership(lines: Array<Pick<CartLine, "type">>): boolean {
-  return lines.some((line) => line.type === "membership");
+type MembershipFlagSource = {
+  type?: string;
+  subscribable?: unknown;
+  raw?: Record<string, unknown>;
+};
+
+/**
+ * Pago recurrente solo si `subscribable` es claramente sí: `1`, `"1"`, `true`
+ * (también `"true"` / `"yes"` / `"on"`). `0`, `"0"`, `false`, `null`,
+ * `undefined` y el resto son cobro único — p. ej. pases Buen Fin.
+ */
+export function isSubscribableFlag(value: unknown): boolean {
+  if (value === true || value === 1) return true;
+  if (typeof value === "string") return TRUTHY.has(value.trim().toLowerCase());
+  return false;
+}
+
+/** El JSON de Buq Partners manda el flag en el item y otra vez en `raw`. */
+export function isMembershipSubscribable(item: MembershipFlagSource): boolean {
+  if (item.type !== "membership") return false;
+  return isSubscribableFlag(item.raw?.subscribable ?? item.subscribable);
+}
+
+/** Hay una membresía suscribible: GafaPay activa renovación / guardar tarjeta. */
+export function cartHasMembership(lines: MembershipFlagSource[]): boolean {
+  return lines.some(isMembershipSubscribable);
 }
 
 function isPaypalMethod(slug: string | undefined): boolean {
   return (slug ?? "").trim().toLowerCase() === "paypal";
 }
 
-/** PayPal no cobra membresías recurrentes: se oculta si hay una en el carrito. */
+/** PayPal no cobra membresías recurrentes: se oculta si hay una suscribible. */
 export function paymentMethodsForCart<T extends { slug: string }>(
   methods: T[],
   hasMembership: boolean,
@@ -113,8 +135,9 @@ export async function syncGafaPayMembershipToggles(
 
 /**
  * GAFAPay solo crea la suscripción si recibe `paymentFrequency` (días). Igual
- * que gafa.fit v1: una sola membresía (cantidad 1) con `expiration_days` > 0 y
- * nada más con costo en el carrito; si no, null (cobro único).
+ * que gafa.fit v1: una sola membresía suscribible (cantidad 1) con
+ * `expiration_days` > 0 y nada más con costo en el carrito; si no, null
+ * (cobro único). `subscribable` 0/false/ausente nunca manda frecuencia.
  */
 function isEnrollmentFeeLine(line: {
   type: string;
@@ -125,12 +148,20 @@ function isEnrollmentFeeLine(line: {
 }
 
 export function membershipPaymentFrequency(
-  lines: Array<{ type: string; amount: number; price: number; role?: string; raw?: Record<string, unknown> }>,
+  lines: Array<{
+    type: string;
+    amount: number;
+    price: number;
+    role?: string;
+    subscribable?: unknown;
+    raw?: Record<string, unknown>;
+  }>,
 ): string | null {
   const billable = lines.filter((line) => !isEnrollmentFeeLine(line));
   const memberships = billable.filter((line) => line.type === "membership");
   if (memberships.length !== 1) return null;
   const [membership] = memberships;
+  if (!isMembershipSubscribable(membership)) return null;
   if (membership.amount !== 1) return null;
   if (billable.some((line) => line !== membership && line.price * line.amount > 0)) return null;
   const days = Number(membership.raw?.expiration_days);

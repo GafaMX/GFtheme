@@ -4,16 +4,56 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   cartHasMembership,
   coerceFlag,
+  isMembershipSubscribable,
+  isSubscribableFlag,
+  membershipPaymentFrequency,
   paymentMethodsForCart,
   readShowMembershipOptions,
   syncGafaPayMembershipToggles,
 } from "./membershipPayOptions";
 
+describe("isSubscribableFlag", () => {
+  it.each([1, "1", true, "true", "TRUE", " yes "])("acepta %j", (value) => {
+    expect(isSubscribableFlag(value)).toBe(true);
+  });
+
+  it.each([0, "0", false, "false", null, undefined, "", "no", "off", 2, "2"])(
+    "rechaza %j",
+    (value) => {
+      expect(isSubscribableFlag(value)).toBe(false);
+    },
+  );
+});
+
+describe("isMembershipSubscribable", () => {
+  it("lee membership.subscribable y membership.raw.subscribable", () => {
+    expect(isMembershipSubscribable({ type: "membership", subscribable: 1 })).toBe(true);
+    expect(isMembershipSubscribable({ type: "membership", raw: { subscribable: "1" } })).toBe(true);
+    expect(isMembershipSubscribable({ type: "membership", subscribable: true, raw: { subscribable: 0 } })).toBe(
+      false,
+    );
+    expect(isMembershipSubscribable({ type: "combo", subscribable: 1 })).toBe(false);
+  });
+});
+
 describe("cartHasMembership", () => {
-  it("solo las membresías activan renovación / guardar tarjeta", () => {
+  it("solo las membresías suscribibles activan renovación / guardar tarjeta", () => {
     expect(cartHasMembership([{ type: "combo" }])).toBe(false);
-    expect(cartHasMembership([{ type: "membership" }])).toBe(true);
-    expect(cartHasMembership([{ type: "combo" }, { type: "membership" }])).toBe(true);
+    expect(cartHasMembership([{ type: "membership" }])).toBe(false);
+    expect(cartHasMembership([{ type: "membership", raw: { subscribable: 0 } }])).toBe(false);
+    expect(cartHasMembership([{ type: "membership", subscribable: 1 }])).toBe(true);
+    expect(cartHasMembership([{ type: "combo" }, { type: "membership", raw: { subscribable: true } }])).toBe(
+      true,
+    );
+  });
+
+  it("un carrito mixto con pase no suscribible no enciende recurrente", () => {
+    expect(
+      cartHasMembership([
+        { type: "membership", raw: { subscribable: 0 } },
+        { type: "product" },
+      ]),
+    ).toBe(false);
   });
 });
 
@@ -144,10 +184,39 @@ describe("syncGafaPayMembershipToggles (Stripe tarjeta nueva)", () => {
   });
 });
 
-import { membershipPaymentFrequency } from "./membershipPayOptions";
 describe("membershipPaymentFrequency", () => {
-  const m = { type: "membership", amount: 1, price: 10, raw: { expiration_days: 30 } };
-  it("manda los días de la membresía", () => expect(membershipPaymentFrequency([m])).toBe("30"));
+  const m = {
+    type: "membership",
+    amount: 1,
+    price: 10,
+    raw: { expiration_days: 30, subscribable: 1 },
+  };
+  const oneTime = {
+    type: "membership",
+    amount: 1,
+    price: 10,
+    raw: { expiration_days: 30, subscribable: 0 },
+  };
+
+  it("manda los días de la membresía suscribible", () => expect(membershipPaymentFrequency([m])).toBe("30"));
+  it.each([1, "1", true] as const)("subscribable=%j manda expiration_days", (flag) => {
+    expect(
+      membershipPaymentFrequency([{ ...m, raw: { expiration_days: 30, subscribable: flag } }]),
+    ).toBe("30");
+    expect(membershipPaymentFrequency([{ ...m, raw: { expiration_days: 30 }, subscribable: flag }])).toBe(
+      "30",
+    );
+  });
+  it.each([0, "0", false, null, undefined] as const)(
+    "subscribable=%j no manda paymentFrequency",
+    (flag) => {
+      expect(
+        membershipPaymentFrequency([{ ...m, raw: { expiration_days: 30, subscribable: flag } }]),
+      ).toBeNull();
+    },
+  );
+  it("null si falta subscribable aunque haya expiration_days", () =>
+    expect(membershipPaymentFrequency([{ type: "membership", amount: 1, price: 10, raw: { expiration_days: 30 } }])).toBeNull());
   it("null si hay otra línea con costo", () =>
     expect(membershipPaymentFrequency([m, { type: "product", amount: 1, price: 5 }])).toBeNull());
   it("sigue recurrente si la otra línea es la matrícula", () =>
@@ -157,5 +226,15 @@ describe("membershipPaymentFrequency", () => {
         { type: "combo", amount: 1, price: 30, role: "enrollment", raw: { enrollment_fee: true } },
       ]),
     ).toBe("30"));
-  it("null sin expiration_days", () => expect(membershipPaymentFrequency([{ ...m, raw: {} }])).toBeNull());
+  it("null sin expiration_days", () =>
+    expect(membershipPaymentFrequency([{ ...m, raw: { subscribable: 1 } }])).toBeNull());
+  it("pase Buen Fin (subscribable 0) es cobro único aunque haya vigencia", () =>
+    expect(membershipPaymentFrequency([oneTime])).toBeNull());
+  it("carrito mixto: solo el pase no suscribible no enciende frecuencia", () =>
+    expect(
+      membershipPaymentFrequency([
+        oneTime,
+        { type: "product", amount: 1, price: 0 },
+      ]),
+    ).toBeNull());
 });

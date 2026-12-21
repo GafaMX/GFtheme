@@ -1376,6 +1376,15 @@ const membershipLine: CartLine = {
   name: "MEMBRESÍA CDMX",
   price: 3100,
   priceLabel: "$3,100",
+  raw: { expiration_days: 30, subscribable: 1 },
+};
+
+const oneTimeMembershipLine: CartLine = {
+  ...membershipLine,
+  key: "fitspin:membership:88",
+  id: 88,
+  name: "Pase Buen Fin",
+  raw: { expiration_days: 30, subscribable: 0 },
 };
 
 describe("CheckoutModal membresía (guardar tarjeta + renovar)", () => {
@@ -1438,6 +1447,7 @@ describe("CheckoutModal membresía (guardar tarjeta + renovar)", () => {
       expect(screen.getByRole("button", { name: /pagar/i })).toBeTruthy();
     });
     await waitFor(() => expect(lastProps?.hasRecurringPayment).toBe(true));
+    expect(lastProps?.paymentFrequency).toBe("30");
     expect(screen.queryByRole("button", { name: /opciones de la membresía/i })).toBeNull();
     expect(screen.queryByLabelText(/guardar mi tarjeta/i)).toBeNull();
     expect(screen.queryByLabelText(/renovar automáticamente/i)).toBeNull();
@@ -1495,5 +1505,76 @@ describe("CheckoutModal membresía (guardar tarjeta + renovar)", () => {
     expect(vi.mocked(client.reservatePurchase!).mock.calls[0][0]).toEqual(
       expect.objectContaining({ subscribe: false, setPayment: true }),
     );
+  });
+});
+
+describe("CheckoutModal membresía no suscribible (subscribable=0)", () => {
+  let lastProps: GafaPayWidgetProps | undefined;
+
+  beforeEach(() => {
+    lastProps = undefined;
+    useCartStore.setState({ lines: [oneTimeMembershipLine], reservation: null });
+    mocks.loadGafaPay.mockResolvedValue({
+      React: { createElement: () => null },
+      ReactDOM: { render: () => undefined, unmountComponentAtNode: () => true },
+      elements: { StripePayment: function StripePayment() {} },
+    });
+    mocks.mountGafaPayWidget.mockImplementation((_runtime, container, _slug, props: GafaPayWidgetProps): GafaPayIsland => {
+      lastProps = props;
+      if (container instanceof Element) {
+        container.innerHTML = `
+          <div class="gafapay-form__group is-checkbox">
+            <input id="saveCard" type="checkbox" />
+            <input id="recurringPayment" type="checkbox" />
+          </div>
+        `;
+      }
+      return {
+        update: (next) => {
+          lastProps = next;
+        },
+        unmount: () => undefined,
+      };
+    });
+    mocks.waitForWidgetContent.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    cleanup();
+    useCartStore.setState({ lines: [], reservation: null });
+    delete window._handleStripePayment;
+    vi.clearAllMocks();
+  });
+
+  it("no enciende recurrente ni manda paymentFrequency", async () => {
+    renderPay(mockClient());
+    await waitFor(() => expect(screen.getByRole("button", { name: /pagar/i })).toBeTruthy());
+    await waitFor(() => expect(lastProps?.order.lineItems.length).toBeGreaterThan(0));
+    expect(lastProps?.hasRecurringPayment).toBe(false);
+    expect(lastProps?.paymentFrequency ?? null).toBeNull();
+    expect(screen.queryByRole("button", { name: /opciones de la membresía/i })).toBeNull();
+  });
+
+  it("paga como cobro único: subscribe false y no exige #recurringPayment", async () => {
+    const reportCheckoutWarning = vi.fn();
+    const client = mockClient({ reportCheckoutWarning });
+    renderPay(client);
+    await waitFor(() => expect((screen.getByRole("button", { name: /pagar/i }) as HTMLButtonElement).disabled).toBe(false));
+
+    const renew = document.querySelector<HTMLInputElement>("#recurringPayment")!;
+    renew.checked = false;
+    renew.disabled = true;
+
+    window._handleStripePayment = async () => {
+      lastProps?.onStartPayAction();
+      lastProps?.onGafaPaySuccessAction({ message: { stripeToken: "tok_visa" }, recurringPayment: false });
+    };
+    fireEvent.click(screen.getByRole("button", { name: /pagar/i }));
+
+    await waitFor(() => expect(client.reservatePurchase).toHaveBeenCalled());
+    expect(vi.mocked(client.reservatePurchase!).mock.calls[0][0]).toEqual(
+      expect.objectContaining({ subscribe: false, setPayment: false }),
+    );
+    expect(reportCheckoutWarning).not.toHaveBeenCalled();
   });
 });

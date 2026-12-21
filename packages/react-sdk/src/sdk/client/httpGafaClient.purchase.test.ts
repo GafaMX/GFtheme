@@ -570,6 +570,36 @@ describe("catálogo con reglas de compra", () => {
     expect((await client().listProducts?.("fitspin"))?.map((item) => item.id)).toEqual([1]);
   });
 
+  it("subscribable del API: solo 1/'1'/true quedan recurrentes; 0/'0'/false/null no", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponseStatus({
+        data: [
+          { id: 1, name: "Ilimitada", price: 100, price_final: 100, subscribable: 1 },
+          { id: 2, name: "True", price: 100, price_final: 100, subscribable: true },
+          { id: 3, name: "String1", price: 100, price_final: 100, subscribable: "1" },
+          { id: 4, name: "Buen Fin", price: 100, price_final: 100, subscribable: 0 },
+          { id: 5, name: "Off", price: 100, price_final: 100, subscribable: false },
+          { id: 6, name: "String0", price: 100, price_final: 100, subscribable: "0" },
+          { id: 7, name: "Sin flag", price: 100, price_final: 100 },
+          { id: 8, name: "Null", price: 100, price_final: 100, subscribable: null },
+        ],
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const memberships = await client().listMemberships("fitspin");
+    expect(memberships.map((item) => [item.id, item.subscribable, item.raw?.subscribable])).toEqual([
+      [1, true, 1],
+      [2, true, true],
+      [3, true, "1"],
+      [4, false, 0],
+      [5, false, false],
+      [6, false, "0"],
+      [7, false, undefined],
+      [8, false, null],
+    ]);
+  });
+
   it("sin sesión pide el catálogo público", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponseStatus({ data: [{ id: 1, name: "Primera vez", price: 100, price_final: 100 }] }),
