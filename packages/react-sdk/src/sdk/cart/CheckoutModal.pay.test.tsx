@@ -1217,6 +1217,9 @@ describe("CheckoutModal membresía no suscribible (subscribable=0)", () => {
     });
     mocks.mountGafaPayWidget.mockImplementation((_runtime, container, _slug, props: GafaPayWidgetProps): GafaPayIsland => {
       lastProps = props;
+      queueMicrotask(() => {
+        props.onCheckoutOpenAction?.({ message: "chk_1", client_secret: "cs_test" });
+      });
       if (container instanceof Element) {
         container.innerHTML = `
           <div class="gafapay-form__group is-checkbox">
@@ -1267,10 +1270,12 @@ describe("CheckoutModal membresía no suscribible (subscribable=0)", () => {
     };
     fireEvent.click(screen.getByRole("button", { name: /pagar/i }));
 
-    await waitFor(() => expect(client.reservatePurchase).toHaveBeenCalled());
-    expect(vi.mocked(client.reservatePurchase!).mock.calls[0][0]).toEqual(
+    await waitFor(() => expect(client.initialPurchase).toHaveBeenCalled());
+    expect(vi.mocked(client.initialPurchase!).mock.calls[0][0]).toEqual(
       expect.objectContaining({ subscribe: false, setPayment: false }),
     );
+    await waitFor(() => expect(screen.getByText(/gracias por tu compra/i)).toBeTruthy());
+    expect(client.reservatePurchase).not.toHaveBeenCalled();
     expect(reportCheckoutWarning).not.toHaveBeenCalled();
   });
 });
