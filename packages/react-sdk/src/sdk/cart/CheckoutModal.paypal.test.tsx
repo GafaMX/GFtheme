@@ -86,7 +86,7 @@ describe("CheckoutModal PayPal panel", () => {
     expect(screen.queryByText(/completa el pago con el botón de paypal/i)).toBeNull();
   });
 
-  it("oculta PayPal si el carrito trae una membresía", async () => {
+  it("oculta PayPal si el carrito trae una membresía suscribible", async () => {
     useCartStore.setState({
       lines: [
         {
@@ -95,6 +95,7 @@ describe("CheckoutModal PayPal panel", () => {
           id: 8,
           type: "membership",
           name: "Unlimited",
+          raw: { subscribable: 1 },
         },
       ],
       reservation: null,
@@ -121,5 +122,36 @@ describe("CheckoutModal PayPal panel", () => {
       "paypal",
     );
     expect(screen.queryByText(/te llevamos a paypal/i)).toBeNull();
+  });
+
+  it("deja PayPal si la membresía no es suscribible", async () => {
+    useCartStore.setState({
+      lines: [
+        {
+          ...cartLine,
+          key: "fitspin-cancun:membership:9",
+          id: 9,
+          type: "membership",
+          name: "Pase Buen Fin",
+          raw: { subscribable: 0, expiration_days: 30 },
+        },
+      ],
+      reservation: null,
+    });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } })}
+      >
+        <CheckoutModal
+          client={mockClient()}
+          brandSlug="fitspin-cancun"
+          locationSlug="cancun"
+          skipCatalog
+          onClose={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole("tab", { name: /paypal/i })).toBeTruthy();
   });
 });

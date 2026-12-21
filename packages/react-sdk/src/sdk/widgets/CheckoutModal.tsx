@@ -1302,8 +1302,8 @@ export function CheckoutModal({
             recurringPayment: recurring,
           },
           discountCode: !registerOnly && discountStatus === "ok" ? discountCode.trim() : null,
-          saveCard,
-          autoRenew,
+          saveCard: membershipPurchase ? saveCard : false,
+          autoRenew: membershipPurchase ? autoRenew : false,
           logContext: {
             companyId: config?.companiesId,
             userId: profile.id,
@@ -2727,9 +2727,14 @@ export function CheckoutModal({
 /** El carrito solo lee `raw.reservations_max`; copia el tope tipado si hace falta. */
 function catalogCartRaw(item: CatalogItem): Record<string, unknown> | undefined {
   const cap = purchaseAmountCap(item);
-  if (!item.raw && cap == null) return undefined;
+  const persistSubscribable =
+    item.type === "membership" && item.raw?.subscribable == null && item.subscribable != null;
+  if (!item.raw && cap == null && !persistSubscribable) return undefined;
   const raw = { ...(item.raw ?? {}) };
   if (cap != null && raw.reservations_max == null) raw.reservations_max = cap;
+  // El JSON de Buq ya trae `subscribable`; si el catálogo lo normalizó y `raw`
+  // no, el checkout de membresía recurrente tiene que ver el mismo flag.
+  if (persistSubscribable) raw.subscribable = item.subscribable;
   return raw;
 }
 
