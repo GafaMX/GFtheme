@@ -102,6 +102,7 @@ export function takeCheckoutDeepLink(): CheckoutDeepLink | null {
 }
 
 type DeepLinkOpener = {
+  isCheckoutOpen?(): boolean;
   openCheckout(props: {
     preselect: { type: CartLineType; id: number };
     skipCatalog: boolean;
@@ -114,6 +115,10 @@ type DeepLinkOpener = {
  * ese único artículo y abre el checkout. `true` si abrió algo.
  */
 export function openCheckoutDeepLink(sdk: DeepLinkOpener): boolean {
+  if (sdk.isCheckoutOpen?.()) {
+    captured = null;
+    return false;
+  }
   const link = takeCheckoutDeepLink();
   if (!link) return false;
   try {

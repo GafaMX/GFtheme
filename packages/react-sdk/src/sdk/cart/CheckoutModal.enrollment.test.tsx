@@ -119,7 +119,7 @@ function mockClient(overrides: Partial<GafaClient> = {}, storeCreditBalance = 0)
     listUserMemberships: vi.fn(async () => []),
     listUserPurchases: vi.fn(async () => []),
     login: async () => ({ access_token: "t" }),
-    logout: () => undefined,
+    logout: async () => undefined,
     ...overrides,
   } as GafaClient;
 }

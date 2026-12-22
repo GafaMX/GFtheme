@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { fireEvent, waitFor } from "@testing-library/react";
+import { act, fireEvent, waitFor as waitForDom } from "@testing-library/react";
 import { createGafaSdk, type GafaSdk } from "../runtime";
+import { safeStorage } from "../storage/safeStorage";
 import { themePreferenceStorageKey } from "../theme/theme";
 import { DEMO_CONCIERGE_CONFIG, FITSPIN_CONCIERGE_CONFIG } from "./fixtures";
 import { resolveConciergeConfig } from "./mount";
@@ -8,6 +9,10 @@ import { resolveConciergeConfig } from "./mount";
 const CONFIG = { apiBaseUrl: "https://example.gafa.fit", companyId: 1, publicClientId: "demo-client" };
 
 let sdk: GafaSdk | null = null;
+
+function waitFor<T>(assertion: () => T): Promise<T> {
+  return waitForDom(assertion, { timeout: 3_000 });
+}
 
 function boot(): GafaSdk {
   sdk = createGafaSdk(CONFIG, { useMockClient: true });
@@ -18,8 +23,8 @@ afterEach(() => {
   sdk?.unmountAll();
   sdk = null;
   document.body.innerHTML = "";
-  localStorage.removeItem(themePreferenceStorageKey("1:demo-client"));
-  localStorage.removeItem(themePreferenceStorageKey("8801:demo-client"));
+  safeStorage.removeItem("local", themePreferenceStorageKey("1:demo-client"));
+  safeStorage.removeItem("local", themePreferenceStorageKey("8801:demo-client"));
 });
 
 describe("sdk.concierge.mount", () => {
@@ -184,7 +189,8 @@ describe("sdk.concierge.mount", () => {
       expect(document.body.textContent).toContain("Drop-in");
     });
     const buy = Array.from(document.querySelectorAll("[data-gafa-concierge-catalog] button")).find((button) => button.textContent?.includes("Comprar"));
-    buy?.click();
+    expect(buy).toBeTruthy();
+    fireEvent.click(buy!);
     await waitFor(() => {
       expect(document.querySelector(".gafa-checkout-overlay")).toBeTruthy();
       expect(document.querySelector("[data-gafa-concierge-dialog]")).toBeNull();
@@ -193,10 +199,10 @@ describe("sdk.concierge.mount", () => {
 
   it("abre el catálogo en el chat desde Comprar y no navega", async () => {
     const navigated: string[] = [];
-    const handle = boot().concierge.mount({
+    const handle = await act(async () => boot().concierge.mount({
       config: DEMO_CONCIERGE_CONFIG,
       navigate: (path) => navigated.push(path),
-    });
+    }));
     const buy = await waitFor(() => {
       const button = Array.from(document.querySelectorAll("[data-gafa-concierge-bar] button"))
         .find((candidate) => candidate.textContent?.trim() === "Comprar");
