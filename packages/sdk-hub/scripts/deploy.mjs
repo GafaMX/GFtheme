@@ -15,6 +15,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ensurePreviewUrlsDisabled } from "./previewUrls.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const wranglerBin = join(root, "node_modules/.bin/wrangler");
@@ -94,6 +95,7 @@ let config = readFileSync(configPath, "utf8");
 const envBlock = new RegExp(`("${envName}"\\s*:\\s*\\{[\\s\\S]*?"database_name":\\s*"${dbName}"[\\s\\S]*?"database_id":\\s*")[^"]+(")`);
 if (!envBlock.test(config)) throw new Error(`Could not find ${envName} D1 block in wrangler.jsonc`);
 config = config.replace(envBlock, `$1${databaseId}$2`);
+config = ensurePreviewUrlsDisabled(config);
 writeFileSync(configPath, config);
 
 console.log("== migrations ==");
@@ -118,7 +120,12 @@ function ensureSecret(name, provided, generate) {
   }
   const value = generate();
   wrangler(["secret", "put", name, "--env", envName], { input: `${value}\n` });
-  console.log(`${name} generado (guárdalo): ${value}`);
+  // Never print secret values in non-interactive logs (CI, captured stdout).
+  if (process.stdout.isTTY) {
+    console.log(`${name} generado (guárdalo): ${value}`);
+  } else {
+    console.log(`${name} generado. Valor omitido (stdout no es TTY). Pásalo por env en el primer deploy si necesitas conocerlo.`);
+  }
 }
 
 function readSecretNames() {
@@ -148,6 +155,7 @@ if (/error|Error|✘/.test(deployed) && /route|custom domain|zone/i.test(deploye
     new RegExp(`("${envName}"\\s*:\\s*\\{[\\s\\S]*?)\\s*"routes":\\s*\\[[^\\]]*\\],?`),
     "$1",
   );
+  config = ensurePreviewUrlsDisabled(config);
   writeFileSync(configPath, config);
   deployed = wrangler(["deploy", "--env", envName]);
   console.log(deployed);

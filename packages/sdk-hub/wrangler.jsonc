@@ -4,6 +4,7 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-08-25",
   "compatibility_flags": ["nodejs_compat"],
+  "preview_urls": false,
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1
@@ -34,6 +35,7 @@
     "staging": {
       "name": "sdk-hub-staging",
       "workers_dev": true,
+      "preview_urls": false,
       "vars": {
         "ENVIRONMENT": "staging",
         "HUB_PUBLIC_ORIGIN": "https://hub.buq.com.mx"
@@ -51,6 +53,7 @@
     "production": {
       "name": "sdk-hub",
       "workers_dev": true,
+      "preview_urls": false,
       "vars": {
         "ENVIRONMENT": "production",
         "HUB_PUBLIC_ORIGIN": "https://hub.buq.partners"
