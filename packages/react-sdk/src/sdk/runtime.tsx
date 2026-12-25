@@ -8,7 +8,7 @@ import { createLegacyGafaFitAdapter } from "./client/legacyGafaFitAdapter";
 import { createHttpGafaClient } from "./client/httpGafaClient";
 import { createCaptchaProvider } from "./captcha/CaptchaProvider";
 import { startCartGuard } from "./cart/cartGuard";
-import { subscribeToAuthChanges, configureTokenStorage } from "./client/tokenStorage";
+import { subscribeToAuthChanges, configureTokenStorage, readStoredToken } from "./client/tokenStorage";
 import { ThemeProvider } from "./theme/theme";
 import { AuthWidget, type AuthWidgetProps } from "./widgets/AuthWidget";
 import { CalendarWidget, type CalendarWidgetProps } from "./widgets/CalendarWidget";
@@ -24,6 +24,7 @@ import { useCartStore } from "./cart/cartStore";
 import { prefetchCheckoutCatalog } from "./cart/checkoutCatalog";
 import { setGafaPayFrontUrl } from "./payments/gafaPay";
 import { ImagesProvider } from "./images/ImagesProvider";
+import { mountBrowserBanner } from "./inAppBrowser/BrowserBanner";
 import { ensureFancySibling } from "./concierge/adapter";
 import {
   ConciergeHost,
@@ -90,6 +91,8 @@ export type GafaSdk = {
   /** Eventos de uso hacia el SDK Hub. Nunca tira si el Hub está caído. */
   track: SdkTracker["track"];
   heartbeat(widgets: string[]): void;
+  setBrowserBannerDisabled(disabled: boolean): void;
+  isCheckoutOpen(): boolean;
   /**
    * Listo para `mount` / `openCheckout`. El IIFE también expone
    * `window.GafaSdkReady` (misma promesa) desde que carga el script.
@@ -251,13 +254,28 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
   });
   // Login/logout invalidan toda la cache: perfil, creditos y reservas cambian
   // con la sesion, y pueden haberse cacheado antes de autenticar.
-  subscribeToAuthChanges(() => queryClient.invalidateQueries());
+  let analyticsToken = readStoredToken();
+  const unsubAuth = subscribeToAuthChanges(() => {
+    const token = readStoredToken();
+    if (token !== analyticsToken) {
+      analyticsToken = token;
+      if (tracker.getUser().id !== null) tracker.setUserId(null);
+    }
+    void queryClient.invalidateQueries();
+  });
   // Saca del carrito (también el guardado) lo que Buq no deja comprar.
   const cartGuard = typeof window !== "undefined" ? startCartGuard({ client }) : null;
   const unsubGuardAuth = subscribeToAuthChanges(() => cartGuard?.recheck());
   const mounts = new Set<MountedWidget>();
   const mountsByElement = new WeakMap<Element, MountedWidget>();
   const conciergeHosts = new Set<HTMLElement>();
+  let calendarReservations = 0;
+  function registerCalendarReservation() {
+    calendarReservations++;
+    return () => { calendarReservations--; };
+  }
+  let checkedBrowserBanner = false;
+  let unmountBrowserBanner: (() => void) | undefined;
   prefetchCheckoutCatalog(queryClient, client);
   const unsubCartWarm = useCartStore.subscribe(() => {
     prefetchCheckoutCatalog(queryClient, client);
@@ -270,7 +288,12 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
 
     let root: Root | undefined;
     try {
-      root = createRoot(element);
+      root = createRoot(element, {
+        onUncaughtError(error, info) {
+          console.error(error, info.componentStack);
+          element.ownerDocument.defaultView?.dispatchEvent(new Event("gafa-sdk:mount-error"));
+        },
+      });
       const mounted: MountedWidget = {
         root,
         element,
@@ -283,6 +306,11 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
           mounts.delete(mounted);
           mountsByElement.delete(element);
           if (element instanceof HTMLElement) clearSdkRoot(element);
+          if (!mounts.size) {
+            unmountBrowserBanner?.();
+            unmountBrowserBanner = undefined;
+            checkedBrowserBanner = false;
+          }
         }
       };
 
@@ -304,6 +332,10 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
       mounts.add(mounted);
       mountsByElement.set(element, mounted);
       if (element instanceof HTMLElement) markSdkRoot(element);
+      if (!checkedBrowserBanner && element.isConnected) {
+        checkedBrowserBanner = true;
+        unmountBrowserBanner = mountBrowserBanner(element, config);
+      }
       return mounted;
     } catch (error) {
       try {
@@ -313,6 +345,7 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
       }
       mountsByElement.delete(element);
       if (element instanceof HTMLElement) clearSdkRoot(element);
+      element.ownerDocument.defaultView?.dispatchEvent(new Event("gafa-sdk:mount-error"));
       throw error;
     }
   }
@@ -350,6 +383,18 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
   }
 
   const sdk: GafaSdk = {
+    isCheckoutOpen() {
+      return Boolean(activeCheckout || activeReservation || calendarReservations);
+    },
+    setBrowserBannerDisabled(disabled) {
+      if (Boolean(config.disableOpenInBrowserBanner) === disabled) return;
+      config.disableOpenInBrowserBanner = disabled;
+      unmountBrowserBanner?.();
+      unmountBrowserBanner = undefined;
+      const element = Array.from(mounts).find((mount) => mount.element.isConnected)?.element;
+      checkedBrowserBanner = Boolean(element);
+      if (!disabled && element) unmountBrowserBanner = mountBrowserBanner(element, config);
+    },
     config,
     client,
     on(eventName, listener) {
@@ -368,6 +413,7 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
           captcha={captcha}
           crossSell={props.crossSell ?? config.crossSell}
           {...props}
+          registerReservation={registerCalendarReservation}
           language={props.language ?? config.language}
           showWeekMeetingNotes={
             props.showWeekMeetingNotes ??
@@ -752,6 +798,7 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
       purchaseButtonsStop = null;
       unsubCartWarm();
       unsubGuardAuth();
+      unsubAuth();
       cartGuard?.stop();
       activeCheckout = null;
       activeAccount = null;
@@ -765,7 +812,7 @@ export function createGafaSdk(input: GafaSdkConfigInput, options: RuntimeOptions
         );
       }
       queryClient.clear();
-      tracker.flush();
+      tracker.dispose();
     }
   };
 

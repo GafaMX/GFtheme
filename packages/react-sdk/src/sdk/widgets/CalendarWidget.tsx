@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { WidgetShell } from "./WidgetShell";
 import { CloseIcon } from "./sdkIcons";
@@ -99,6 +99,7 @@ import { parseFilterFlagValue } from "../bootstrap/legacyFilterFlag";
 import { FilterMultiSelect } from "./FilterMultiSelect";
 
 export type CalendarWidgetProps = {
+  registerReservation?: () => () => void;
   client?: GafaClient;
   language?: string;
   /** Necesario solo para permitir registro dentro del flujo de reserva. */
@@ -163,6 +164,7 @@ type CalendarFiltersState = {
 };
 
 export function CalendarWidget({
+  registerReservation,
   client,
   language,
   captcha,
@@ -201,6 +203,10 @@ export function CalendarWidget({
     serviceIds: serviceFallbackId != null ? [serviceFallbackId] : undefined,
   }));
   const [selectedMeeting, setSelectedMeeting] = useState<Meeting | null>(null);
+  const reservationOpen = selectedMeeting !== null;
+  useLayoutEffect(() => {
+    if (reservationOpen) return registerReservation?.();
+  }, [reservationOpen, registerReservation]);
   const [session, setSession] = useState(readStoredToken);
   const tokenRef = useRef(session);
   const authRevision = useRef(0);

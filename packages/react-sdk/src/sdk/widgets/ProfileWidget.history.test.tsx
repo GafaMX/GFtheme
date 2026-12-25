@@ -50,7 +50,7 @@ function mockClient(past: UserReservation[]): GafaClient {
     listMeetings: async () => [],
     listRegistrationFields: async () => [],
     cancelReservation: async () => undefined,
-    logout: () => undefined,
+    logout: async () => undefined,
   } as GafaClient;
 }
 

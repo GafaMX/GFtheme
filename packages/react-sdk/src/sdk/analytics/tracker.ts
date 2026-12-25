@@ -1,3 +1,4 @@
+import { safeStorage } from "../storage/safeStorage";
 import { SDK_VERSION } from "../version";
 import type { SdkAnalyticsEvent, TrackInput } from "./events";
 
@@ -23,22 +24,25 @@ export type SdkTracker = {
   setUserId(userId: number | null): void;
   setUser(user: HubUser): void;
   flush(): void;
+  dispose(): void;
 };
 
 const SESSION_KEY = "gafa-sdk:hub-session";
 const USER_KEY = "gafa-sdk:hub-user";
-const USER_PROFILE_KEY = "gafa-sdk:hub-profile";
+const LEGACY_PROFILE_KEY = "gafa-sdk:hub-profile";
+// The Hub directory uses identity from logins and reservations for loyalty.
+const PROFILE_EVENTS = new Set<SdkAnalyticsEvent["event"]>([
+  "auth.login_succeeded",
+  "reservation.confirmed",
+  "reservation.waitlisted",
+]);
 
 function readSessionId(): string {
-  try {
-    const existing = sessionStorage.getItem(SESSION_KEY);
-    if (existing) return existing;
-    const id = createId();
-    sessionStorage.setItem(SESSION_KEY, id);
-    return id;
-  } catch {
-    return createId();
-  }
+  const existing = safeStorage.getItem("session", SESSION_KEY);
+  if (existing) return existing;
+  const id = createId();
+  safeStorage.setItem("session", SESSION_KEY, id);
+  return id;
 }
 
 function createId(): string {
@@ -56,21 +60,28 @@ export function createSdkTracker(config: TrackerConfig): SdkTracker {
   const enabled = config.enabled !== false && Boolean(config.hubUrl) && Number.isFinite(config.companyId);
   const sessionId = readSessionId();
   const queue: SdkAnalyticsEvent[] = [];
+  let disposed = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const sdkVersion = config.sdkVersion ?? SDK_VERSION;
   let userId = readStoredUserId();
-  let userName = readStoredProfile().name;
-  let userEmail = readStoredProfile().email;
+  let userName: string | null = null;
+  let userEmail: string | null = null;
+  storageRemove(LEGACY_PROFILE_KEY);
 
   function enqueue(input: TrackInput) {
-    if (!enabled) return;
+    if (!enabled || disposed) return;
     const page =
       typeof window !== "undefined"
         ? { host: window.location.hostname, path: window.location.pathname }
         : { host: null, path: null };
     const props = { ...(input.props ?? {}) };
-    if (userName) props.user_name = userName;
-    if (userEmail) props.user_email = userEmail;
+    delete props.user_name;
+    delete props.user_email;
+    const eventUserId = input.user_id ?? userId;
+    if (eventUserId === userId && PROFILE_EVENTS.has(input.event)) {
+      if (userName) props.user_name = userName;
+      if (userEmail) props.user_email = userEmail;
+    }
     queue.push({
       event: input.event,
       ts: new Date().toISOString(),
@@ -78,12 +89,12 @@ export function createSdkTracker(config: TrackerConfig): SdkTracker {
       company_id: config.companyId,
       brand_id: input.brand_id ?? config.brandId ?? null,
       location_id: input.location_id ?? null,
-      user_id: input.user_id ?? userId,
+      user_id: eventUserId,
       widget: input.widget ?? null,
       sdk_version: sdkVersion,
       host: page.host,
       path: page.path,
-      props: Object.keys(props).length ? props : input.props,
+      props: Object.keys(props).length ? props : undefined,
     });
     if (queue.length >= 8) {
       flush();
@@ -119,30 +130,34 @@ export function createSdkTracker(config: TrackerConfig): SdkTracker {
     }
   }
 
-  if (typeof window !== "undefined") {
-    window.addEventListener("pagehide", () => flush());
-    window.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") flush();
-    });
+  function flushWhenHidden() {
+    if (document.visibilityState === "hidden") flush();
+  }
+  if (enabled && typeof window !== "undefined") {
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("visibilitychange", flushWhenHidden);
   }
 
   function applyUser(next: HubUser) {
+    if (disposed) return;
+    if (userId !== next.id || next.id === null) {
+      userName = null;
+      userEmail = null;
+    }
     userId = next.id;
+    if (next.id === null) {
+      storageRemove(USER_KEY);
+      for (const event of queue) {
+        if (!event.props) continue;
+        delete event.props.user_name;
+        delete event.props.user_email;
+      }
+      return;
+    }
+
     if (next.name !== undefined) userName = next.name?.trim() || null;
     if (next.email !== undefined) userEmail = next.email?.trim() || null;
-    try {
-      if (next.id == null) {
-        storageRemove(USER_KEY);
-        storageRemove(USER_PROFILE_KEY);
-        userName = null;
-        userEmail = null;
-      } else {
-        storageSet(USER_KEY, String(next.id));
-        storageSet(USER_PROFILE_KEY, JSON.stringify({ name: userName, email: userEmail }));
-      }
-    } catch {
-      // ignore
-    }
+    storageSet(USER_KEY, String(next.id));
   }
 
   return {
@@ -164,6 +179,14 @@ export function createSdkTracker(config: TrackerConfig): SdkTracker {
     },
     setUser: applyUser,
     flush,
+    dispose() {
+      disposed = true;
+      if (enabled && typeof window !== "undefined") {
+        window.removeEventListener("pagehide", flush);
+        window.removeEventListener("visibilitychange", flushWhenHidden);
+      }
+      flush();
+    },
   };
 }
 
@@ -177,63 +200,26 @@ export const noopTracker: SdkTracker = {
   setUserId() {},
   setUser() {},
   flush() {},
+  dispose() {},
 };
 
 function storageGet(key: string): string | null {
-  try {
-    return localStorage.getItem(key) ?? sessionStorage.getItem(key);
-  } catch {
-    try {
-      return sessionStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  }
+  return safeStorage.getItem("local", key) ?? safeStorage.getItem("session", key);
 }
 
 function storageSet(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-    return;
-  } catch {
-    // fallback
-  }
-  try {
-    sessionStorage.setItem(key, value);
-  } catch {
-    // ignore
+  if (!safeStorage.setItem("local", key, value)) {
+    safeStorage.setItem("session", key, value);
   }
 }
 
 function storageRemove(key: string): void {
-  try {
-    localStorage.removeItem(key);
-  } catch {
-    // ignore
-  }
-  try {
-    sessionStorage.removeItem(key);
-  } catch {
-    // ignore
-  }
+  safeStorage.removeItem("local", key);
+  safeStorage.removeItem("session", key);
 }
 
 function readStoredUserId(): number | null {
   const raw = storageGet(USER_KEY);
   const id = raw ? Number(raw) : NaN;
   return Number.isFinite(id) && id > 0 ? id : null;
-}
-
-function readStoredProfile(): { name: string | null; email: string | null } {
-  const raw = storageGet(USER_PROFILE_KEY);
-  if (!raw) return { name: null, email: null };
-  try {
-    const parsed = JSON.parse(raw) as { name?: unknown; email?: unknown };
-    return {
-      name: typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim() : null,
-      email: typeof parsed.email === "string" && parsed.email.trim() ? parsed.email.trim() : null,
-    };
-  } catch {
-    return { name: null, email: null };
-  }
 }

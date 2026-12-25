@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { buildPalette, definedColor, type BrandBaseColors, type ColorScheme } from "./palette";
 import { readHostColorScheme, resolveSdkColorScheme, watchHostColorScheme, withHostSurfaceVars } from "./hostColorScheme";
+import { safeStorage } from "../storage/safeStorage";
 
 export type ColorSchemePreference = ColorScheme | "system" | "host";
 
@@ -337,8 +338,7 @@ function systemScheme(): ColorScheme {
 }
 
 function readStoredPreference(scope?: string): ColorSchemePreference | null {
-  if (typeof localStorage === "undefined") return null;
-  const value = localStorage.getItem(themePreferenceStorageKey(scope));
+  const value = safeStorage.getItem("local", themePreferenceStorageKey(scope));
   return value === "light" || value === "dark" || value === "system" || value === "host" ? value : null;
 }
 
@@ -400,8 +400,8 @@ export function ThemeProvider({
   const setPreference = useCallback(
     (next: ColorSchemePreference) => {
       setPreferenceState(next);
-      if (!resolved.allowUserColorScheme || typeof localStorage === "undefined") return;
-      localStorage.setItem(themePreferenceStorageKey(storageScope), next);
+      if (!resolved.allowUserColorScheme) return;
+      safeStorage.setItem("local", themePreferenceStorageKey(storageScope), next);
       publishThemePreference(storageScope, next);
     },
     [resolved.allowUserColorScheme, storageScope],

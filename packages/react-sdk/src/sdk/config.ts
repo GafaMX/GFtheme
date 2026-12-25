@@ -104,6 +104,8 @@ export const sdkConfigSchema = z
     clientSecret: z.string().optional(),
     brandId: z.union([z.string(), z.number()]).transform(Number).optional(),
     tokenMovil: z.string().nullable().optional(),
+    /** Opt out in native app WebViews that do not advertise TOKENMOVIL. */
+    disableOpenInBrowserBanner: z.boolean().optional(),
     captchaProvider: z.enum(["recaptcha-v3", "turnstile"]).default("recaptcha-v3"),
     // Vacío / ausente / solo una de las dos: parseGafaSdkConfig pone el par
     // compartido. Un socio pisa con las DOS llaves juntas, no con una suelta.
@@ -201,6 +203,7 @@ const legacyOptionsSchema = z
     API_SECRET: z.string().optional(),
     BRAND_ID: z.union([z.string(), z.number()]).optional(),
     TOKENMOVIL: z.string().nullable().optional(),
+    disableOpenInBrowserBanner: z.boolean().optional(),
     CAPTCHA_PUBLIC_KEY: z.string().optional(),
     CAPTCHA_SECRET_KEY: z.string().optional(),
     BUQ_ENV: z.string().optional(),
@@ -253,6 +256,7 @@ export function legacyOptionsToConfig(input: unknown): GafaSdkConfig {
     clientSecret: legacyOptions.API_SECRET,
     brandId: legacyOptions.BRAND_ID,
     tokenMovil: legacyOptions.TOKENMOVIL,
+    disableOpenInBrowserBanner: legacyOptions.disableOpenInBrowserBanner,
     captchaPublicKey: legacyOptions.CAPTCHA_PUBLIC_KEY ?? raw.captchaPublicKey,
     captchaSecretKey: legacyOptions.CAPTCHA_SECRET_KEY ?? raw.captchaSecretKey,
     environment: legacyOptions.BUQ_ENV,

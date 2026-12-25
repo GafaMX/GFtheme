@@ -1,3 +1,4 @@
+import { safeStorage } from "../storage/safeStorage";
 import type { ColorScheme } from "./palette";
 
 const ATTRS = ["data-theme", "data-color-scheme", "data-bs-theme", "data-mode", "data-scheme"] as const;
@@ -114,14 +115,9 @@ function readHostOverlayDark(root: Document): ColorScheme | null {
 }
 
 function readStoredSiteTheme(): ColorScheme | null {
-  if (typeof localStorage === "undefined") return null;
-  try {
-    for (const key of HOST_THEME_STORAGE_KEYS) {
-      const fromKey = schemeFromToken(localStorage.getItem(key));
-      if (fromKey) return fromKey;
-    }
-  } catch {
-    return null;
+  for (const key of HOST_THEME_STORAGE_KEYS) {
+    const fromKey = schemeFromToken(safeStorage.getItem("local", key));
+    if (fromKey) return fromKey;
   }
   return null;
 }
