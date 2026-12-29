@@ -5676,9 +5676,18 @@ html body .gafa-sdk.gafa-sdk.gafa-sdk .gafa-rating__comment textarea:focus-visib
 /* «Cambiar tarjeta» bajo la membresía: alineado con el nombre; en móvil, ancho completo. */
 .gafa-acct-row__actions {
   display: flex;
+  flex-wrap: wrap;
+  gap: var(--gafa-space-2);
   grid-column: 2 / -1;
   justify-content: flex-start;
   min-width: 0;
+}
+
+/* «Renovación cancelada · activa hasta …» bajo el vencimiento de la membresía. */
+.gafa-acct-row__renewal-cancelled {
+  color: var(--gafa-color-text);
+  font-weight: 700;
+  margin-top: 0.2rem;
 }
 
 .gafa-acct-row__actions .gafa-sdk-button {
@@ -5697,6 +5706,10 @@ html body .gafa-sdk.gafa-sdk.gafa-sdk .gafa-rating__comment textarea:focus-visib
   .gafa-acct-row__actions .gafa-sdk-button {
     justify-content: center;
     width: 100%;
+  }
+
+  .gafa-acct-row__actions {
+    flex-direction: column;
   }
 }
 

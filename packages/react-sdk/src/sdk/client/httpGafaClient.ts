@@ -34,6 +34,7 @@ import type {
   UserMembership,
   MembershipCardInfo,
   MembershipNextPayment,
+  MembershipRenewalStatus,
   UserProfile,
   UserPurchase,
   UserReservation,
@@ -178,6 +179,16 @@ type RawUserMembership = {
   auto_renews?: boolean | number | string | null;
   next_payment?: { date?: unknown; amount?: unknown; currency?: unknown } | null;
   card?: { brand?: unknown; last4?: unknown } | null;
+  renewal_status?: unknown;
+  can_cancel_renewal?: unknown;
+};
+
+type RawCancelRenewalResult = {
+  renewal_status?: unknown;
+  can_cancel_renewal?: unknown;
+  auto_renews?: unknown;
+  next_payment?: RawUserMembership["next_payment"];
+  expiration_date?: unknown;
 };
 
 type RawCardChangeForm = {
@@ -427,6 +438,24 @@ export function readMembershipCard(raw: RawUserMembership["card"]): MembershipCa
   if (last4.length !== 4) return undefined;
   const brand = typeof raw.brand === "string" && raw.brand.trim() ? raw.brand.trim() : undefined;
   return { brand, last4 };
+}
+
+const RENEWAL_STATUSES: readonly MembershipRenewalStatus[] = ["active", "cancelled", "none", "unknown"];
+
+/** `renewal_status`: solo los valores del contrato; si falta o es otro valor, undefined. */
+export function readRenewalStatus(value: unknown): MembershipRenewalStatus | undefined {
+  if (typeof value !== "string") return undefined;
+  const normalized = value.trim().toLowerCase();
+  return (RENEWAL_STATUSES as readonly string[]).includes(normalized)
+    ? (normalized as MembershipRenewalStatus)
+    : undefined;
+}
+
+/** `can_cancel_renewal`: boolean estricto (acepta 1/0 y "1"/"0"/"true"/"false"). Si falta, undefined. */
+export function readCanCancelRenewal(value: unknown): boolean | undefined {
+  if (value === true || value === 1 || value === "1" || value === "true") return true;
+  if (value === false || value === 0 || value === "0" || value === "false") return false;
+  return undefined;
 }
 
 /** Laravel a veces envuelve en `{ data: ... }`. */
@@ -1502,12 +1531,31 @@ export function createHttpGafaClient(config: GafaSdkConfig, legacy?: GafaClient)
             autoRenews: readAutoRenews(raw.auto_renews),
             nextPayment: readNextPayment(raw.next_payment),
             card: readMembershipCard(raw.card),
+            renewalStatus: readRenewalStatus(raw.renewal_status),
+            canCancelRenewal: readCanCancelRenewal(raw.can_cancel_renewal),
           })),
         );
         const meta = laravelPageMeta(response);
         if (!meta || page >= meta.lastPage) break;
       }
       return acc;
+    },
+
+    async cancelMembershipRenewal({ brandSlug, membershipId }) {
+      const raw = unwrapData<RawCancelRenewalResult>(
+        await apiPost<unknown>(
+          `/api/me/brand/${encodeURIComponent(brandSlug)}/memberships/${encodeURIComponent(String(membershipId))}/cancel-renewal`,
+          {},
+        ),
+      );
+      const expiration = typeof raw?.expiration_date === "string" ? raw.expiration_date.trim() : "";
+      return {
+        renewalStatus: readRenewalStatus(raw?.renewal_status) ?? "unknown",
+        canCancelRenewal: readCanCancelRenewal(raw?.can_cancel_renewal) ?? false,
+        autoRenews: readAutoRenews(raw?.auto_renews),
+        nextPayment: readNextPayment(raw?.next_payment) ?? null,
+        expirationDate: expiration || undefined,
+      };
     },
 
     async startMembershipCardChange({ brandSlug, membershipId }) {

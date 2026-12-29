@@ -20,6 +20,14 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { CardChangeDialog, CardIcon, type CardChangeClient } from "./CardChangeDialog";
 import { cardChangeCopy } from "./cardChangeCopy";
 import { membershipBillingCopy, membershipBillingView } from "./membershipBilling";
+import {
+  canShowCancelRenewal,
+  cancelRenewalErrorMessage,
+  fillRenewalCopy,
+  formatMembershipExpirationDate,
+  isRenewalCancelled,
+  membershipRenewalCopy,
+} from "./membershipRenewal";
 import { parseSdkLang, type SdkLang } from "./bookedMeeting";
 import { CustomFieldInput } from "./CustomFieldInput";
 import { DateField } from "./DateField";
@@ -131,6 +139,25 @@ export function ProfileWidget({
   const [qrReservation, setQrReservation] = useState<UserReservation | null>(null);
   const [pendingCancel, setPendingCancel] = useState<UserReservation | null>(null);
   const [cardChangeFor, setCardChangeFor] = useState<(UserMembership & { brandSlug: string }) | null>(null);
+  const [pendingRenewalCancel, setPendingRenewalCancel] = useState<(UserMembership & { brandSlug: string }) | null>(
+    null,
+  );
+  // Membresías cuya renovación se canceló en esta sesión: la vista cambia al instante,
+  // aunque el refetch de ["profile", "memberships"] todavía no llegue.
+  const [cancelledRenewals, setCancelledRenewals] = useState<Record<string, string | undefined>>({});
+  const renewalLang = parseSdkLang(language);
+  const cancelRenewalMutation = useMutation({
+    mutationFn: (membership: UserMembership & { brandSlug: string }) =>
+      client!.cancelMembershipRenewal!({ brandSlug: membership.brandSlug, membershipId: membership.id }),
+    onSuccess: (result, membership) => {
+      setCancelledRenewals((prev) => ({
+        ...prev,
+        [`${membership.brandSlug}:${membership.id}`]: result.expirationDate ?? membership.expiresAt,
+      }));
+      setPendingRenewalCancel(null);
+      void queryClient.invalidateQueries({ queryKey: ["profile", "memberships"] });
+    },
+  });
   const cardChangeClient: CardChangeClient | null =
     client?.startMembershipCardChange && client.confirmMembershipCardChange ? (client as CardChangeClient) : null;
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -528,6 +555,15 @@ export function ProfileWidget({
               cardChangeLabel={cardChangeCopy[parseSdkLang(language)].button}
               lang={parseSdkLang(language)}
               onChangeCard={cardChangeClient ? setCardChangeFor : undefined}
+              cancelledRenewals={cancelledRenewals}
+              onCancelRenewal={
+                client?.cancelMembershipRenewal
+                  ? (membership) => {
+                      cancelRenewalMutation.reset();
+                      setPendingRenewalCancel(membership);
+                    }
+                  : undefined
+              }
             />
           ) : null}
 
@@ -585,6 +621,34 @@ export function ProfileWidget({
           onClose={(result) => {
             setCardChangeFor(null);
             if (result) void queryClient.invalidateQueries({ queryKey: ["profile", "memberships"] });
+          }}
+        />
+      ) : null}
+
+      {pendingRenewalCancel ? (
+        <ConfirmDialog
+          title={membershipRenewalCopy[renewalLang].title}
+          description={(() => {
+            const copy = membershipRenewalCopy[renewalLang];
+            const date = formatMembershipExpirationDate(pendingRenewalCancel.expiresAt, renewalLang);
+            return fillRenewalCopy(date ? copy.body : copy.bodyNoDate, {
+              name: pendingRenewalCancel.name,
+              date: date ?? undefined,
+            });
+          })()}
+          confirmLabel={membershipRenewalCopy[renewalLang].confirm}
+          cancelLabel={membershipRenewalCopy[renewalLang].keep}
+          busy={cancelRenewalMutation.isPending}
+          busyLabel={membershipRenewalCopy[renewalLang].busy}
+          error={
+            cancelRenewalMutation.isError
+              ? cancelRenewalErrorMessage(cancelRenewalMutation.error, renewalLang)
+              : undefined
+          }
+          onConfirm={() => cancelRenewalMutation.mutate(pendingRenewalCancel)}
+          onDismiss={() => {
+            cancelRenewalMutation.reset();
+            setPendingRenewalCancel(null);
           }}
         />
       ) : null}
@@ -1346,6 +1410,8 @@ function BalancePanel({
   cardChangeLabel,
   lang,
   onChangeCard,
+  cancelledRenewals,
+  onCancelRenewal,
 }: {
   credits: UserCredit[];
   memberships: UserMembership[];
@@ -1357,6 +1423,10 @@ function BalancePanel({
   lang: SdkLang;
   /** Solo si el cliente sabe cambiar la tarjeta (gafa.fit con el endpoint). */
   onChangeCard?(membership: UserMembership & { brandSlug: string }): void;
+  /** `brandSlug:id` → fecha de vencimiento devuelta al cancelar en esta sesión. */
+  cancelledRenewals?: Record<string, string | undefined>;
+  /** Solo si el cliente sabe cancelar la renovación (gafa.fit con el endpoint). */
+  onCancelRenewal?(membership: UserMembership & { brandSlug: string }): void;
 }) {
   if (loading) return <span className="gafa-skeleton gafa-acct__boot-bar" />;
   if (error) return <p className="gafa-sdk-state gafa-sdk-state--error">No pudimos cargar esta sección.</p>;
@@ -1410,8 +1480,27 @@ function BalancePanel({
       {memberships.map((membership) => {
         // Solo membresías con cobro automático; disponible siempre, no solo tras un pago rechazado.
         const brand = membership.brandSlug;
-        const canChangeCard = Boolean(onChangeCard && brand && membership.autoRenews === true);
-        const billing = membershipBillingView(membership.nextPayment, membership.card, lang);
+        const renewalKey = `${brand ?? ""}:${membership.id}`;
+        const cancelledHere = Boolean(cancelledRenewals && renewalKey in cancelledRenewals);
+        const renewalCancelled = cancelledHere || isRenewalCancelled(membership.renewalStatus);
+        const renewalCopy = membershipRenewalCopy[lang];
+        const cancelledDate = renewalCancelled
+          ? formatMembershipExpirationDate(
+              (cancelledHere ? cancelledRenewals?.[renewalKey] : undefined) ?? membership.expiresAt,
+              lang,
+            )
+          : null;
+        const canChangeCard =
+          !renewalCancelled && Boolean(onChangeCard && brand && membership.autoRenews === true);
+        const canCancelRenewal =
+          !renewalCancelled &&
+          Boolean(onCancelRenewal && brand) &&
+          canShowCancelRenewal({ ...membership, brandSlug: brand }, Boolean(onCancelRenewal));
+        const billing = membershipBillingView(
+          renewalCancelled ? undefined : membership.nextPayment,
+          membership.card,
+          lang,
+        );
         const billingCopy = membershipBillingCopy[lang];
         return (
           <article
@@ -1425,6 +1514,13 @@ function BalancePanel({
             <div className="gafa-acct-row__info">
               <h4>{membership.name}</h4>
               <p>{expirationLabel(membership.expiresAt)}</p>
+              {renewalCancelled ? (
+                <p className="gafa-acct-row__renewal-cancelled" data-renewal-cancelled>
+                  {cancelledDate
+                    ? fillRenewalCopy(renewalCopy.cancelled, { date: cancelledDate })
+                    : renewalCopy.cancelledNoDate}
+                </p>
+              ) : null}
             </div>
             <span className="gafa-meeting-chip">Membresía</span>
             {billing ? (
@@ -1448,16 +1544,27 @@ function BalancePanel({
                 ) : null}
               </dl>
             ) : null}
-            {canChangeCard && brand ? (
+            {(canChangeCard || canCancelRenewal) && brand ? (
               <div className="gafa-acct-row__actions">
-                <button
-                  className="gafa-sdk-button gafa-sdk-button--secondary"
-                  type="button"
-                  onClick={() => onChangeCard?.({ ...membership, brandSlug: brand })}
-                >
-                  <CardIcon />
-                  {cardChangeLabel}
-                </button>
+                {canChangeCard ? (
+                  <button
+                    className="gafa-sdk-button gafa-sdk-button--secondary"
+                    type="button"
+                    onClick={() => onChangeCard?.({ ...membership, brandSlug: brand })}
+                  >
+                    <CardIcon />
+                    {cardChangeLabel}
+                  </button>
+                ) : null}
+                {canCancelRenewal ? (
+                  <button
+                    className="gafa-sdk-button gafa-sdk-button--secondary gafa-acct-row__cancel-renewal"
+                    type="button"
+                    onClick={() => onCancelRenewal?.({ ...membership, brandSlug: brand })}
+                  >
+                    {renewalCopy.cancel}
+                  </button>
+                ) : null}
               </div>
             ) : null}
           </article>
