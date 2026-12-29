@@ -198,6 +198,25 @@ export type UserMembership = {
   nextPayment?: MembershipNextPayment;
   /** gafa.fit `card`: la tarjeta con la que se cobra la suscripción. Sin `last4` no se muestra. */
   card?: MembershipCardInfo;
+  /**
+   * gafa.fit `renewal_status` (Atlas #137). Si no viene, el perfil no ofrece cancelar la renovación.
+   * `cancelled`: la renovación ya se canceló y la membresía sigue activa hasta `expiresAt`.
+   */
+  renewalStatus?: MembershipRenewalStatus;
+  /** gafa.fit `can_cancel_renewal`. Solo `true` junto con `renewalStatus: "active"` muestra el botón. */
+  canCancelRenewal?: boolean;
+};
+
+export type MembershipRenewalStatus = "active" | "cancelled" | "none" | "unknown";
+
+/** Respuesta de `POST /api/me/brand/{brand}/memberships/{id}/cancel-renewal` (idempotente). */
+export type CancelMembershipRenewalResult = {
+  renewalStatus: MembershipRenewalStatus;
+  canCancelRenewal: boolean;
+  autoRenews: boolean;
+  nextPayment: MembershipNextPayment | null;
+  /** Fecha calendario `YYYY-MM-DD` (a diferencia del GET, que manda Carbon ISO-8601 UTC). */
+  expirationDate?: string;
 };
 
 export type MembershipNextPayment = {
@@ -761,6 +780,11 @@ export type GafaClient = {
     membershipId: number;
     setupIntentId: string;
   }): Promise<MembershipCardChangeResult>;
+  /**
+   * «Cancelar renovación automática»: detiene los cobros futuros y conserva la membresía
+   * hasta su vencimiento. No genera reembolso. Opcional: solo si el cliente HTTP lo implementa.
+   */
+  cancelMembershipRenewal?(payload: { brandSlug: string; membershipId: number }): Promise<CancelMembershipRenewalResult>;
   listUserReservations(brandSlug: string, when?: "future" | "past"): Promise<UserReservation[]>;
   /**
    * Calificación de una reserva. Vive en el Hub (`hub.buq.partners`), no en gafa.fit.
